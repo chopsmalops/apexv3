@@ -16651,6 +16651,504 @@
 
   console.info('[ApexLEPM] Low-End Performance Mode installed (currently ' + (LEPM.enabled ? 'ON' : 'OFF') + ').');
 })();
+    /* =========================================================================
+26. ULTRA-SMOOTH MOTION & ROAD-BOUNCE FIX (APPEND-ONLY)
+    - Replaces discrete spline height/slope stair-stepping with continuous
+      C1 Hermite road projection (zero road bounce on hills & drift lines)
+    - Smooths coast-drift grip release when off the gas (no sudden snap-back)
+    - Eliminates guardrail elastic rebound bounce along curved barriers
+    - Adds full sub-frame alpha interpolation to roll, pitch, wheels & camera
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof THREE === 'undefined') return;
+  if (typeof Racer === 'undefined' || typeof App === 'undefined') {
+    console.warn('[ApexSmooth] Paste right before the final closing })(); of the main <script>.');
+    return;
+  }
+  if (window.__apexSmoothV1Installed) return;
+  window.__apexSmoothV1Installed = true;
+
+  const _smSampleA = { y: 0, cx: 0, cz: 0, tx: 0, ty: 0, tz: -1, rx: 1, rz: 0, latDist: 0 };
+  const _smSampleB = { y: 0, cx: 0, cz: 0, tx: 0, ty: 0, tz: -1, rx: 1, rz: 0, latDist: 0 };
+  const _smCamPos = new THREE.Vector3();
+  const _smCamLook = new THREE.Vector3();
+  const _smDesPos = new THREE.Vector3();
+  const _smDesLook = new THREE.Vector3();
+
+  const SM_CAM = {
+    inited: false,
+    driftSwing: 0,
+    speedPull: 0,
+    shakePhase: 0
+  };
+
+  function smClamp(v, lo, hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+  }
+
+  function smLerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function smEnsureState(racer) {
+    if (racer._sm) return racer._sm;
+    racer._sm = {
+      inited: false,
+      smoothY: racer.pos ? racer.pos.y : 0,
+      smoothSlope: racer.slopePitch || 0,
+      prevRoadRoll: 0,
+      smoothRoadRoll: 0,
+      prevBodyRoll: 0,
+      bodyRoll: 0,
+      prevBodyPitch: 0,
+      bodyPitch: racer.pitchVisual || 0,
+      smoothAccel: 0,
+      prevSteer: racer.steerAngle || 0,
+      smoothSteer: racer.steerAngle || 0,
+      prevSpin: racer.wheelSpin || 0,
+      smoothSpin: racer.wheelSpin || 0,
+      wasDriftingOffGas: false
+    };
+    return racer._sm;
+  }
+
+  function smResetRacer(racer, track) {
+    const s = smEnsureState(racer);
+    let baseY = racer.pos.y;
+    let baseSlope = racer.slopePitch || 0;
+    let baseRoll = 0;
+
+    if (track && Array.isArray(track.frames) && track.frames.length > 2) {
+      smSampleContinuousTrack(racer, track, _smSampleA);
+      baseY = _smSampleA.y;
+      racer.pos.y = baseY;
+      racer.prevPos.y = baseY;
+      const fwdX = -Math.sin(racer.yaw);
+      const fwdZ = -Math.cos(racer.yaw);
+      const rightX = Math.cos(racer.yaw);
+      const rightZ = -Math.sin(racer.yaw);
+      const horiz = Math.hypot(_smSampleA.tx, _smSampleA.tz) || 1;
+      baseSlope = Math.atan2(_smSampleA.ty * (fwdX * _smSampleA.tx + fwdZ * _smSampleA.tz), horiz);
+      baseRoll = Math.atan2(_smSampleA.ty * (rightX * _smSampleA.tx + rightZ * _smSampleA.tz), horiz);
+      racer.slopePitch = baseSlope;
+      racer.prevSlopePitch = baseSlope;
+    }
+
+    s.inited = true;
+    s.smoothY = baseY;
+    s.smoothSlope = baseSlope;
+    s.prevRoadRoll = baseRoll;
+    s.smoothRoadRoll = baseRoll;
+    s.prevBodyRoll = 0;
+    s.bodyRoll = 0;
+    s.prevBodyPitch = 0;
+    s.bodyPitch = 0;
+    s.smoothAccel = 0;
+    s.prevSteer = racer.steerAngle || 0;
+    s.smoothSteer = racer.steerAngle || 0;
+    s.prevSpin = racer.wheelSpin || 0;
+    s.smoothSpin = racer.wheelSpin || 0;
+    s.wasDriftingOffGas = false;
+  }
+
+  // Continuous C1 Hermite projection onto track segments (zero discrete stair-stepping)
+  function smSampleContinuousTrack(racer, track, out) {
+    const frames = track.frames;
+    const n = frames.length - 1;
+    const px = racer.pos.x;
+    const pz = racer.pos.z;
+
+    const startIdx = ((Math.floor(racer.splineT * n) % n) + n) % n;
+    let bestIdx = startIdx;
+    let bestDistSq = Infinity;
+
+    for (let off = -18; off <= 24; off++) {
+      const idx = ((startIdx + off) % n + n) % n;
+      const fp = frames[idx].pos;
+      const dx = px - fp.x;
+      const dz = pz - fp.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestIdx = idx;
+      }
+    }
+
+    const prevIdx = (bestIdx - 1 + n) % n;
+    const nextIdx = (bestIdx + 1) % n;
+    const fPrev = frames[prevIdx];
+    const fBest = frames[bestIdx];
+    const fNext = frames[nextIdx];
+
+    // Project onto [fPrev -> fBest]
+    const ax1 = fPrev.pos.x, az1 = fPrev.pos.z;
+    const dx1 = fBest.pos.x - ax1, dz1 = fBest.pos.z - az1;
+    const lenSq1 = dx1 * dx1 + dz1 * dz1;
+    const u1 = lenSq1 > 1e-6 ? smClamp(((px - ax1) * dx1 + (pz - az1) * dz1) / lenSq1, 0, 1) : 0;
+    const ex1 = px - (ax1 + dx1 * u1), ez1 = pz - (az1 + dz1 * u1);
+    const d1 = ex1 * ex1 + ez1 * ez1;
+
+    // Project onto [fBest -> fNext]
+    const ax2 = fBest.pos.x, az2 = fBest.pos.z;
+    const dx2 = fNext.pos.x - ax2, dz2 = fNext.pos.z - az2;
+    const lenSq2 = dx2 * dx2 + dz2 * dz2;
+    const u2 = lenSq2 > 1e-6 ? smClamp(((px - ax2) * dx2 + (pz - az2) * dz2) / lenSq2, 0, 1) : 0;
+    const ex2 = px - (ax2 + dx2 * u2), ez2 = pz - (az2 + dz2 * u2);
+    const d2 = ex2 * ex2 + ez2 * ez2;
+
+    const useNext = d2 <= d1;
+    const fA = useNext ? fBest : fPrev;
+    const fB = useNext ? fNext : fBest;
+    const u = useNext ? u2 : u1;
+
+    // C1 Cubic Hermite height along segment (continuous height AND slope across vertices)
+    const segLen = Math.hypot(fB.pos.x - fA.pos.x, fB.pos.y - fA.pos.y, fB.pos.z - fA.pos.z);
+    const y0 = fA.pos.y;
+    const y1 = fB.pos.y;
+    const m0 = fA.tan.y * segLen;
+    const m1 = fB.tan.y * segLen;
+    const uu = u * u;
+    const uuu = uu * u;
+    const hermiteY =
+      (2 * uuu - 3 * uu + 1) * y0 +
+      (uuu - 2 * uu + u) * m0 +
+      (-2 * uuu + 3 * uu) * y1 +
+      (uuu - uu) * m1;
+
+    out.y = smClamp(hermiteY, Math.min(y0, y1) - 0.35, Math.max(y0, y1) + 0.35);
+    out.cx = fA.pos.x + (fB.pos.x - fA.pos.x) * u;
+    out.cz = fA.pos.z + (fB.pos.z - fA.pos.z) * u;
+
+    const tx = fA.tan.x + (fB.tan.x - fA.tan.x) * u;
+    const ty = fA.tan.y + (fB.tan.y - fA.tan.y) * u;
+    const tz = fA.tan.z + (fB.tan.z - fA.tan.z) * u;
+    const tInv = 1 / (Math.hypot(tx, ty, tz) || 1);
+    out.tx = tx * tInv;
+    out.ty = ty * tInv;
+    out.tz = tz * tInv;
+
+    const rx = fA.right.x + (fB.right.x - fA.right.x) * u;
+    const rz = fA.right.z + (fB.right.z - fA.right.z) * u;
+    const rInv = 1 / (Math.hypot(rx, rz) || 1);
+    out.rx = rx * rInv;
+    out.rz = rz * rInv;
+
+    out.latDist = (px - out.cx) * out.rx + (pz - out.cz) * out.rz;
+    return out;
+  }
+
+  // 1. Keep spawn & recovery states cleanly synced
+  if (typeof Racer.prototype.placeAtSpline === 'function' && !Racer.prototype.placeAtSpline.__apexSmoothWrapped) {
+    const origPlace = Racer.prototype.placeAtSpline;
+    const wrappedPlace = function (track) {
+      const res = origPlace.apply(this, arguments);
+      smResetRacer(this, track);
+      if (this.isPlayer) SM_CAM.inited = false;
+      return res;
+    };
+    wrappedPlace.__apexSmoothWrapped = true;
+    Racer.prototype.placeAtSpline = wrappedPlace;
+  }
+
+  // 2. Use continuous road normal during collision rail-clamping
+  if (typeof Racer.prototype.clampToTrack === 'function' && !Racer.prototype.clampToTrack.__apexSmoothWrapped) {
+    const origClamp = Racer.prototype.clampToTrack;
+    const wrappedClamp = function (track) {
+      if (!track || !Array.isArray(track.frames) || track.frames.length < 3) {
+        return origClamp.apply(this, arguments);
+      }
+      const cont = smSampleContinuousTrack(this, track, _smSampleA);
+      const maxLat = track.halfW + 1.15;
+      if (Math.abs(cont.latDist) > maxLat) {
+        const push = (Math.abs(cont.latDist) - maxLat) * Math.sign(cont.latDist);
+        this.pos.x -= cont.rx * push;
+        this.pos.z -= cont.rz * push;
+      }
+    };
+    wrappedClamp.__apexSmoothWrapped = true;
+    Racer.prototype.clampToTrack = wrappedClamp;
+  }
+
+  // 3. Smooth road height, slope, coast-drift transition, wall-slide & body dynamics
+  if (typeof Racer.prototype.stepPhysics === 'function' && !Racer.prototype.stepPhysics.__apexSmoothWrapped) {
+    const origStep = Racer.prototype.stepPhysics;
+    const wrappedStep = function (dt, input, track) {
+      const safeDt = smClamp(Number.isFinite(dt) ? dt : (1 / 60), 0.0001, 0.05);
+      const s = smEnsureState(this);
+      const hasTrack = !!(track && Array.isArray(track.frames) && track.frames.length > 2);
+
+      if (!s.inited && hasTrack) {
+        smResetRacer(this, track);
+      }
+
+      const prevY = s.smoothY;
+      const prevSlope = s.smoothSlope;
+      const prevRoadRoll = s.smoothRoadRoll;
+      const prevBodyRoll = s.bodyRoll;
+      const prevBodyPitch = s.bodyPitch;
+      const prevSteer = s.smoothSteer;
+      const prevSpin = s.smoothSpin;
+      const preVFwd = this.vFwd;
+      const preVLat = this.vLat;
+      const preLat = hasTrack ? smSampleContinuousTrack(this, track, _smSampleB).latDist : 0;
+
+      const res = origStep.apply(this, arguments);
+
+      if (!hasTrack) return res;
+
+      const cont = smSampleContinuousTrack(this, track, _smSampleA);
+      const maxLat = track.halfW + 1.15;
+
+      // A. Continuous road height (critically damped, mathematically bounce-free)
+      this.prevPos.y = prevY;
+      const yRate = 1 - Math.exp(-22 * safeDt);
+      s.smoothY = prevY + (cont.y - prevY) * yRate;
+      this.pos.y = s.smoothY;
+
+      // B. Continuous hill pitch & lateral hill bank (no stair-step tilting)
+      const fwdX = -Math.sin(this.yaw);
+      const fwdZ = -Math.cos(this.yaw);
+      const rightX = Math.cos(this.yaw);
+      const rightZ = -Math.sin(this.yaw);
+      const horizTan = Math.hypot(cont.tx, cont.tz) || 1;
+      const headingDot = fwdX * cont.tx + fwdZ * cont.tz;
+      const rightDot = rightX * cont.tx + rightZ * cont.tz;
+
+      const targetSlope = Math.atan2(cont.ty * headingDot, horizTan);
+      const targetRoadRoll = Math.atan2(cont.ty * rightDot, horizTan);
+      const tiltAlpha = 1 - Math.exp(-9.5 * safeDt);
+
+      this.prevSlopePitch = prevSlope;
+      s.smoothSlope = prevSlope + (targetSlope - prevSlope) * tiltAlpha;
+      this.slopePitch = s.smoothSlope;
+
+      s.prevRoadRoll = prevRoadRoll;
+      s.smoothRoadRoll = prevRoadRoll + (targetRoadRoll - prevRoadRoll) * tiltAlpha;
+
+      // C. Eliminate guardrail bounce-back when sliding into the road edge
+      const nearRail = Math.abs(cont.latDist) >= maxLat - 0.14 || Math.abs(preLat) >= maxLat - 0.10;
+      if (Math.abs(cont.latDist) > maxLat) {
+        const push = (Math.abs(cont.latDist) - maxLat) * Math.sign(cont.latDist);
+        this.pos.x -= cont.rx * push;
+        this.pos.z -= cont.rz * push;
+      }
+      if (nearRail && preVLat * this.vLat < 0) {
+        // Absorb the -0.32 elastic rebound into a smooth barrier slide
+        this.vLat *= 0.12;
+      }
+
+      // D. Smooth coast-drift settling for player when NOT pressing gas (no snap-back)
+      const gas = input ? (input.gas || 0) : 0;
+      const brake = input ? (input.brake || 0) : 0;
+      const steer = input ? (input.steer || 0) : 0;
+      const coasting = this.isPlayer && gas < 0.05 && brake < 0.05;
+
+      if (coasting && !nearRail) {
+        if (Math.abs(preVLat) > 1.1) s.wasDriftingOffGas = true;
+
+        if (s.wasDriftingOffGas && Math.abs(preVLat) > 0.35 && preVLat * this.vLat >= 0) {
+          // If grip snapped on crossing the speed/drift threshold, ease the slide out smoothly
+          const countering = Math.abs(steer) > 0.15 && Math.sign(steer) !== Math.sign(preVLat);
+          const maxCoastDamp = Math.exp(-(countering ? 6.2 : 3.6) * safeDt);
+          const minAbsLat = Math.abs(preVLat) * maxCoastDamp;
+          if (Math.abs(this.vLat) < minAbsLat) {
+            this.vLat = Math.sign(preVLat) * smLerp(this.vLat * Math.sign(preVLat), minAbsLat, 0.78);
+          }
+        }
+
+        if (Math.abs(this.vLat) < 0.25) s.wasDriftingOffGas = false;
+
+        // Settle residual low-speed creep cleanly to zero
+        if (Math.abs(this.vFwd) < 0.38 && Math.abs(this.vLat) < 0.22) {
+          const stopDamp = Math.exp(-8 * safeDt);
+          this.vFwd *= stopDamp;
+          this.vLat *= stopDamp;
+          if (Math.abs(this.vFwd) < 0.04) this.vFwd = 0;
+          if (Math.abs(this.vLat) < 0.03) this.vLat = 0;
+        }
+      } else {
+        s.wasDriftingOffGas = false;
+      }
+
+      // E. Smooth chassis pitch, roll, steering & wheel-spin channels
+      const rawAccel = smClamp((this.vFwd - preVFwd) / safeDt, -26, 26);
+      s.smoothAccel += (rawAccel - s.smoothAccel) * (1 - Math.exp(-7.5 * safeDt));
+      const targetBodyPitch = smClamp(-s.smoothAccel * 0.0013, -0.034, 0.038);
+
+      s.prevBodyPitch = prevBodyPitch;
+      s.bodyPitch = prevBodyPitch + (targetBodyPitch - prevBodyPitch) * (1 - Math.exp(-7.0 * safeDt));
+      this.pitchVisual = s.bodyPitch;
+
+      const targetBodyRoll = smClamp(-this.vLat * 0.0092, -0.072, 0.072);
+      s.prevBodyRoll = prevBodyRoll;
+      s.bodyRoll = prevBodyRoll + (targetBodyRoll - prevBodyRoll) * (1 - Math.exp(-7.0 * safeDt));
+
+      s.prevSteer = prevSteer;
+      s.smoothSteer = prevSteer + (this.steerAngle - prevSteer) * (1 - Math.exp(-15 * safeDt));
+
+      s.prevSpin = prevSpin;
+      s.smoothSpin = this.wheelSpin;
+
+      return res;
+    };
+    wrappedStep.__apexSmoothWrapped = true;
+    Racer.prototype.stepPhysics = wrappedStep;
+  }
+
+  // 4. Full sub-frame alpha interpolation in syncMesh (eliminates 60Hz/75Hz micro-judder)
+  if (typeof Racer.prototype.syncMesh === 'function' && !Racer.prototype.syncMesh.__apexSmoothWrapped) {
+    const origSync = Racer.prototype.syncMesh;
+    const wrappedSync = function (alpha) {
+      const res = origSync.apply(this, arguments);
+      const s = this._sm;
+      if (!s || !s.inited || !this.mesh) return res;
+
+      const a = smClamp(alpha, 0, 1);
+      this.mesh.rotation.z = smLerp(s.prevRoadRoll, s.smoothRoadRoll, a);
+
+      const ud = this.mesh.userData;
+      if (ud) {
+        if (ud.bodyGroup) {
+          ud.bodyGroup.rotation.z = smLerp(s.prevBodyRoll, s.bodyRoll, a);
+          ud.bodyGroup.rotation.x = smLerp(s.prevBodyPitch, s.bodyPitch, a);
+        }
+        if (ud.wheelMeshes) {
+          const spin = -smLerp(s.prevSpin, s.smoothSpin, a);
+          for (let i = 0; i < ud.wheelMeshes.length; i++) {
+            ud.wheelMeshes[i].rotation.x = spin;
+          }
+        }
+        if (ud.frontPivots) {
+          const steer = smLerp(s.prevSteer, s.smoothSteer, a) * 0.44;
+          for (let i = 0; i < ud.frontPivots.length; i++) {
+            ud.frontPivots[i].rotation.y = steer;
+          }
+        }
+      }
+      return res;
+    };
+    wrappedSync.__apexSmoothWrapped = true;
+    Racer.prototype.syncMesh = wrappedSync;
+  }
+
+  // 5. Ultra-smooth chase camera (damped vertical tracking, smooth drift swing & soft rumble)
+  if (typeof App.startRace === 'function' && !App.startRace.__apexSmoothWrapped) {
+    const origStart = App.startRace;
+    const wrappedStart = function () {
+      SM_CAM.inited = false;
+      SM_CAM.driftSwing = 0;
+      SM_CAM.speedPull = 0;
+      return origStart.apply(this, arguments);
+    };
+    wrappedStart.__apexSmoothWrapped = true;
+    App.startRace = wrappedStart;
+  }
+
+  if (typeof App.recoverPlayer === 'function' && !App.recoverPlayer.__apexSmoothWrapped) {
+    const origRec = App.recoverPlayer;
+    const wrappedRec = function () {
+      SM_CAM.inited = false;
+      return origRec.apply(this, arguments);
+    };
+    wrappedRec.__apexSmoothWrapped = true;
+    App.recoverPlayer = wrappedRec;
+  }
+
+  if (typeof App.updateCameraAndHUD === 'function' && !App.updateCameraAndHUD.__apexSmoothWrapped) {
+    const origCamHUD = App.updateCameraAndHUD;
+    const wrappedCamHUD = function (alpha, frameDt) {
+      const res = origCamHUD.apply(this, arguments);
+
+      if (this.mode !== 'race' || this.paused || this.raceFinished || !this.player || !this.track) {
+        return res;
+      }
+
+      if (typeof Input !== 'undefined' && Input.lookBack) {
+        SM_CAM.inited = false;
+        return res;
+      }
+
+      const dt = smClamp(Number.isFinite(frameDt) ? frameDt : (1 / 60), 0.0001, 0.08);
+      const presets = [
+        { dist: 7.4, height: 2.75, lookAhead: 5.8 },
+        { dist: 5.5, height: 2.05, lookAhead: 6.8 },
+        { dist: 9.6, height: 3.65, lookAhead: 5.2 }
+      ];
+      const camIdx = (typeof SAVE !== 'undefined' && SAVE.settings) ? SAVE.settings.camera : 0;
+      const cp = presets[camIdx] || presets[0];
+
+      const p = this.player;
+      const yaw = p.mesh.rotation.y;
+      const fwdX = -Math.sin(yaw);
+      const fwdZ = -Math.cos(yaw);
+      const rightX = Math.cos(yaw);
+      const rightZ = -Math.sin(yaw);
+
+      const targetSwing = smClamp(p.vLat * 0.072, -1.05, 1.05);
+      const targetPull = (Math.abs(p.vFwd) / Math.max(1, p.maxSpeed)) * 0.65 + (p.nitroActive ? 0.58 : 0);
+      const paramLerp = 1 - Math.exp(-5.5 * dt);
+
+      if (!SM_CAM.inited) {
+        SM_CAM.driftSwing = targetSwing;
+        SM_CAM.speedPull = targetPull;
+      } else {
+        SM_CAM.driftSwing += (targetSwing - SM_CAM.driftSwing) * paramLerp;
+        SM_CAM.speedPull += (targetPull - SM_CAM.speedPull) * paramLerp;
+      }
+
+      _smDesPos.set(
+        p.mesh.position.x - fwdX * (cp.dist + SM_CAM.speedPull) + rightX * SM_CAM.driftSwing,
+        p.mesh.position.y + cp.height,
+        p.mesh.position.z - fwdZ * (cp.dist + SM_CAM.speedPull) + rightZ * SM_CAM.driftSwing
+      );
+      _smDesLook.set(
+        p.mesh.position.x + fwdX * cp.lookAhead,
+        p.mesh.position.y + 0.92,
+        p.mesh.position.z + fwdZ * cp.lookAhead
+      );
+
+      if (!SM_CAM.inited) {
+        _smCamPos.copy(_smDesPos);
+        _smCamLook.copy(_smDesLook);
+        SM_CAM.inited = true;
+      } else {
+        const xzLerp = 1 - Math.exp(-10.5 * dt);
+        const yLerp = 1 - Math.exp(-7.2 * dt);
+        const lookXZ = 1 - Math.exp(-13.5 * dt);
+        const lookY = 1 - Math.exp(-9.0 * dt);
+
+        _smCamPos.x += (_smDesPos.x - _smCamPos.x) * xzLerp;
+        _smCamPos.y += (_smDesPos.y - _smCamPos.y) * yLerp;
+        _smCamPos.z += (_smDesPos.z - _smCamPos.z) * xzLerp;
+
+        _smCamLook.x += (_smDesLook.x - _smCamLook.x) * lookXZ;
+        _smCamLook.y += (_smDesLook.y - _smCamLook.y) * lookY;
+        _smCamLook.z += (_smDesLook.z - _smCamLook.z) * lookXZ;
+      }
+
+      this.camPos.copy(_smCamPos);
+      this.camLook.copy(_smCamLook);
+      camera.position.copy(_smCamPos);
+
+      // Replace harsh random vertical shake with a subtle, smooth horizontal impact rumble
+      if (this.camShake > 0.005) {
+        SM_CAM.shakePhase += dt * 44;
+        const rumble = Math.sin(SM_CAM.shakePhase) * this.camShake * 0.28;
+        camera.position.x += rightX * rumble;
+        camera.position.z += rightZ * rumble;
+      }
+      camera.lookAt(_smCamLook);
+
+      return res;
+    };
+    wrappedCamHUD.__apexSmoothWrapped = true;
+    App.updateCameraAndHUD = wrappedCamHUD;
+  }
+
+  console.info('[ApexSmooth] Continuous road surface, smooth coast-drift & sub-frame interpolation installed.');
+})();
     
   })();
   </script>
