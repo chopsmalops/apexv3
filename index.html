@@ -15525,7 +15525,1133 @@
 
   console.info('[ApexQoL23] Part 2 QoL upgrades (#1, #3, #5, #7, #10) installed successfully.');
 })();
+/* =========================================================================
+24. APPEND-ONLY BUGFIX PATCH: CSS RESET, TERRAIN LOAD OPTIMIZATION & SYNC
+   ========================================================================= */
+(() => {
+  'use strict';
 
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (window.__apexFix24Installed) return;
+  window.__apexFix24Installed = true;
+
+  // 1. Replace the broken universal CSS reset (`- {` -> `* {`) at the top of <head>
+  //    Uses \x2a so Markdown copy/paste never mangles `* {` into `- {`.
+  const brokenReset = document.getElementById('apex-reset-fix');
+  if (brokenReset) brokenReset.remove();
+
+  if (!document.getElementById('apex-fix24-reset')) {
+    const resetStyle = document.createElement('style');
+    resetStyle.id = 'apex-fix24-reset';
+    resetStyle.textContent =
+      '\x2a {\n' +
+      '  box-sizing: border-box;\n' +
+      '  margin: 0;\n' +
+      '  padding: 0;\n' +
+      '  -webkit-tap-highlight-color: transparent;\n' +
+      '  user-select: none;\n' +
+      '  -webkit-user-select: none;\n' +
+      '}';
+    document.head?.prepend(resetStyle);
+  }
+
+  // 2. Short-circuit Section 16's discarded FBM/noise terrain pass during TrackBuilder.build
+  //    (Section 18 supplies the real PBR terrain maps and throws Section 16's pass away)
+  const hd = typeof ProceduralTextures !== 'undefined' && ProceduralTextures._hd;
+  if (
+    window.__apexMatSysPart2Installed &&
+    hd &&
+    typeof TrackBuilder !== 'undefined' &&
+    typeof TrackBuilder.build === 'function' &&
+    !TrackBuilder.build.__apexFix24Wrapped
+  ) {
+    let buildDepth = 0;
+    let inSec16DeadGround = false;
+    const constHalf = () => 0.5;
+
+    const origMakeFbm = hd.makeFbm;
+    const origMakeTileNoise = hd.makeTileNoise;
+    const origMakeRng = hd.makeRng;
+
+    if (typeof origMakeFbm === 'function') {
+      hd.makeFbm = function () {
+        if (buildDepth > 0) {
+          inSec16DeadGround = true;
+          return constHalf;
+        }
+        return origMakeFbm.apply(this, arguments);
+      };
+    }
+
+    if (typeof origMakeTileNoise === 'function') {
+      hd.makeTileNoise = function () {
+        if (buildDepth > 0 && inSec16DeadGround) return constHalf;
+        return origMakeTileNoise.apply(this, arguments);
+      };
+    }
+
+    if (typeof origMakeRng === 'function') {
+      hd.makeRng = function () {
+        if (buildDepth > 0 && inSec16DeadGround) return constHalf;
+        return origMakeRng.apply(this, arguments);
+      };
+    }
+
+    // Restore real PRNG immediately when Section 6 starts (keeps HD skies & windows intact)
+    ['createAsphalt', 'createSkyTexture', 'createBuildingWindows'].forEach(fnName => {
+      const origFn = ProceduralTextures[fnName];
+      if (typeof origFn === 'function' && !origFn.__apexFix24Wrapped) {
+        const wrappedFn = function () {
+          inSec16DeadGround = false;
+          return origFn.apply(this, arguments);
+        };
+        wrappedFn.__apexFix24Wrapped = true;
+        ProceduralTextures[fnName] = wrappedFn;
+      }
+    });
+
+    const origTrackBuild = TrackBuilder.build;
+    const wrappedTrackBuild = function () {
+      buildDepth++;
+      inSec16DeadGround = false;
+      try {
+        return origTrackBuild.apply(this, arguments);
+      } finally {
+        buildDepth = Math.max(0, buildDepth - 1);
+        inSec16DeadGround = false;
+      }
+    };
+    wrappedTrackBuild.__apexFix24Wrapped = true;
+    TrackBuilder.build = wrappedTrackBuild;
+  }
+
+  // 3. Keep HUD KBM mode & keybind bar in sync after Save Import or Save Reset
+  if (
+    typeof App !== 'undefined' &&
+    typeof App.syncSettingsUI === 'function' &&
+    typeof Input !== 'undefined' &&
+    typeof Input.setKbmMode === 'function' &&
+    !App.syncSettingsUI.__apexFix24Wrapped
+  ) {
+    const origSync = App.syncSettingsUI;
+    const wrappedSync = function () {
+      const res = origSync.apply(this, arguments);
+      if (typeof SAVE !== 'undefined' && SAVE && SAVE.settings) {
+        const mode = SAVE.settings.controlMode;
+        Input.setKbmMode(mode === 'keyboard' || mode === 'mouse');
+      }
+      return res;
+    };
+    wrappedSync.__apexFix24Wrapped = true;
+    App.syncSettingsUI = wrappedSync;
+  }
+
+  console.info('[ApexFix24] CSS reset, terrain load optimization & settings sync applied.');
+})();
+    /* =========================================================================
+25. LOW-END PERFORMANCE MODE (APPEND-ONLY, GT 730 2GB / 75HZ TARGET)
+    - Adds "Low-End Performance Mode" toggle to existing Settings menu
+    - Dynamic internal 3D resolution scaling targeting 75 FPS (13.33ms)
+    - Disables shadows, clearcoat, race PMREM, blur overdraw & excess FX
+    - Distance-culls roadside detail props synced with tightened fog
+    - Non-destructive enable/disable with full restoration of original state
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (window.__apexLepmV1Installed) return;
+
+  if (
+    typeof THREE === 'undefined' ||
+    typeof renderer === 'undefined' ||
+    typeof scene === 'undefined' ||
+    typeof camera === 'undefined' ||
+    typeof App === 'undefined' ||
+    typeof SAVE === 'undefined'
+  ) {
+    console.warn(
+      '[ApexLEPM] Core engine bindings not in scope. Paste this block right before the final closing })(); of the main <script>.'
+    );
+    return;
+  }
+
+  window.__apexLepmV1Installed = true;
+
+  // -------------------------------------------------------------------------
+  // 1. CONFIGURATION & PERSISTENCE (OFF BY DEFAULT FOR FIRST-TIME USERS)
+  // -------------------------------------------------------------------------
+  const LEPM_STORAGE_KEY = 'apex_rush_lepm_v1';
+  const LEPM_STYLE_ID = 'apex-lepm-style';
+  const LEPM_ROW_ID = 'apex-lepm-setting-row';
+  const LEPM_TOGGLE_ID = 'apex-lepm-toggle';
+  const LEPM_BODY_CLASS = 'apex-lepm-active';
+
+  // 75Hz VSync target: 13.333ms frame budget
+  const LEPM_CFG = {
+    targetMs: 1000 / 75,
+    scaleDefault: 0.72,
+    scaleMin: 0.55,
+    scaleMax: 0.85,
+    scaleDownStep: 0.05,
+    scaleUpStep: 0.03,
+    downTriggerMs: 14.8,     // Sustained miss of 75Hz deadline
+    missFrameMs: 15.4,       // Individual dropped 75Hz frame threshold
+    missRateTrigger: 0.18,   // >18% missed frames in window forces scale down
+    upTriggerMs: 13.85,      // Locked 75 FPS ceiling (VSync sits at ~13.33ms)
+    downCooldownSec: 1.8,
+    upCooldownBaseSec: 4.5,
+    upCooldownMaxSec: 14.0,
+    warmupSec: 1.25,
+    smallPropCullDist: 148,
+    mediumPropCullDist: 230,
+    maxFogFar: 265,
+    maxFogNear: 72
+  };
+
+  const LEPM = {
+    enabled: false,
+    rendererOriginals: null,
+    sharedMatOriginals: new Map(),
+    texAnisoOriginals: new WeakMap(),
+    trackedAnisoTextures: new Set(),
+
+    // Active race culling & throttling state
+    cullEntries: [],
+    cullFrameCounter: 0,
+    cullLastCamX: Infinity,
+    cullLastCamZ: Infinity,
+    minimapFrameCounter: 0,
+    particleCounter: 0,
+    skidCounter: 0,
+    spoofDepth: 0,
+
+    // 75 FPS Dynamic Resolution Scaling (DRS) state
+    drs: {
+      scale: LEPM_CFG.scaleDefault,
+      appliedScale: 0,
+      appliedW: 0,
+      appliedH: 0,
+      emaMs: LEPM_CFG.targetMs,
+      lastStamp: 0,
+      warmup: LEPM_CFG.warmupSec,
+      cooldown: 0,
+      upCooldown: LEPM_CFG.upCooldownBaseSec,
+      windowFrames: 0,
+      windowMisses: 0,
+      cleanStreakSec: 0
+    }
+  };
+
+  function lepmLoadPref() {
+    try {
+      const raw = localStorage.getItem(LEPM_STORAGE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return !!(parsed && parsed.enabled === true);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function lepmSavePref() {
+    try {
+      localStorage.setItem(LEPM_STORAGE_KEY, JSON.stringify({ version: 1, enabled: LEPM.enabled }));
+    } catch (_) {}
+  }
+
+  LEPM.enabled = lepmLoadPref();
+
+  // -------------------------------------------------------------------------
+  // 2. CSS COMPOSITING OPTIMISATION (ELIMINATES BACKDROP-FILTER GPU READBACK)
+  // -------------------------------------------------------------------------
+  function lepmEnsureStyles() {
+    if (document.getElementById(LEPM_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = LEPM_STYLE_ID;
+    style.textContent = `
+      body.${LEPM_BODY_CLASS} .panel,
+      body.${LEPM_BODY_CLASS} .hud-box,
+      body.${LEPM_BODY_CLASS} .ctrl-btn,
+      body.${LEPM_BODY_CLASS} .overlay-backdrop,
+      body.${LEPM_BODY_CLASS} #ext-race-tip,
+      body.${LEPM_BODY_CLASS} #ext-launch-wrap,
+      body.${LEPM_BODY_CLASS} #ext-kbm-bar,
+      body.${LEPM_BODY_CLASS} #qol22-fps-pill {
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+      }
+      body.${LEPM_BODY_CLASS} .panel {
+        background: rgba(14, 18, 28, 0.95);
+      }
+      body.${LEPM_BODY_CLASS} .hud-box {
+        background: rgba(9, 11, 16, 0.86);
+      }
+      body.${LEPM_BODY_CLASS} .overlay-backdrop {
+        background: rgba(5, 7, 12, 0.92);
+      }
+      body.${LEPM_BODY_CLASS} #speed-lines {
+        background: radial-gradient(circle at center, transparent 52%, rgba(0, 229, 255, 0.22) 100%);
+      }
+    `;
+    document.head?.appendChild(style);
+  }
+
+  lepmEnsureStyles();
+
+  // -------------------------------------------------------------------------
+  // 3. SAFE RENDERER, TEXTURE & SHARED MATERIAL SNAPSHOT / RESTORATION
+  // -------------------------------------------------------------------------
+  function lepmCaptureRendererOriginals() {
+    if (LEPM.rendererOriginals) return;
+    LEPM.rendererOriginals = {
+      toneMapping: renderer.toneMapping,
+      toneMappingExposure: renderer.toneMappingExposure,
+      shadowAutoUpdate: renderer.shadowMap.autoUpdate,
+      shadowType: renderer.shadowMap.type
+    };
+  }
+
+  function lepmApplyResolution(scale, force = false) {
+    const clamped = Math.max(LEPM_CFG.scaleMin, Math.min(LEPM_CFG.scaleMax, Number(scale.toFixed(2))));
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+
+    if (
+      !force &&
+      Math.abs(clamped - LEPM.drs.appliedScale) < 0.025 &&
+      w === LEPM.drs.appliedW &&
+      h === LEPM.drs.appliedH
+    ) {
+      return;
+    }
+
+    LEPM.drs.scale = clamped;
+    LEPM.drs.appliedScale = clamped;
+    LEPM.drs.appliedW = w;
+    LEPM.drs.appliedH = h;
+
+    // Reduces internal WebGL backbuffer while CSS keeps canvas at 100% & DOM UI sharp
+    renderer.setPixelRatio(clamped);
+    renderer.setSize(w, h, false);
+  }
+
+  function lepmApplyRendererState(forceSize = false) {
+    if (!LEPM.enabled) return;
+    lepmCaptureRendererOriginals();
+
+    document.body.classList.add(LEPM_BODY_CLASS);
+    renderer.shadowMap.enabled = false;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.toneMapping = THREE.LinearToneMapping;
+    lepmApplyResolution(LEPM.drs.scale, forceSize);
+  }
+
+  function lepmSetTexAniso(tex, desired) {
+    if (!tex || !tex.isTexture) return;
+    if (!LEPM.texAnisoOriginals.has(tex)) {
+      LEPM.texAnisoOriginals.set(tex, tex.anisotropy || 1);
+      LEPM.trackedAnisoTextures.add(tex);
+    }
+    if (tex.anisotropy !== desired) {
+      tex.anisotropy = desired;
+      tex.needsUpdate = true;
+    }
+  }
+
+  function lepmRestoreAllAniso() {
+    LEPM.trackedAnisoTextures.forEach(tex => {
+      if (!tex || !tex.isTexture) return;
+      const orig = LEPM.texAnisoOriginals.get(tex);
+      if (typeof orig === 'number' && tex.anisotropy !== orig) {
+        tex.anisotropy = orig;
+        tex.needsUpdate = true;
+      }
+    });
+    LEPM.trackedAnisoTextures.clear();
+  }
+
+  function lepmOptimizeSharedMaterials() {
+    if (typeof SharedAssets === 'undefined' || !SharedAssets.mat) return;
+    const mats = SharedAssets.mat;
+    const keys = Object.keys(mats);
+
+    for (let i = 0; i < keys.length; i++) {
+      const entry = mats[keys[i]];
+      const list = Array.isArray(entry) ? entry : [entry];
+      for (let j = 0; j < list.length; j++) {
+        const mat = list[j];
+        if (!mat || !mat.isMeshStandardMaterial) continue;
+        if (!LEPM.sharedMatOriginals.has(mat)) {
+          LEPM.sharedMatOriginals.set(mat, {
+            normalMap: mat.normalMap,
+            roughnessMap: mat.roughnessMap,
+            bumpMap: mat.bumpMap,
+            roughness: mat.roughness,
+            metalness: mat.metalness,
+            envMapIntensity: mat.envMapIntensity
+          });
+        }
+        mat.normalMap = null;
+        mat.roughnessMap = null;
+        mat.bumpMap = null;
+        mat.roughness = Math.max(0.55, mat.roughness);
+        mat.metalness = Math.min(0.22, mat.metalness);
+        mat.envMapIntensity = 0.7;
+        if (mat.map) lepmSetTexAniso(mat.map, 1);
+        mat.needsUpdate = true;
+      }
+    }
+
+    if (SharedAssets.tex) {
+      Object.values(SharedAssets.tex).forEach(t => lepmSetTexAniso(t, 1));
+    }
+  }
+
+  function lepmRestoreSharedMaterials() {
+    LEPM.sharedMatOriginals.forEach((orig, mat) => {
+      if (!mat) return;
+      mat.normalMap = orig.normalMap;
+      mat.roughnessMap = orig.roughnessMap;
+      mat.bumpMap = orig.bumpMap;
+      mat.roughness = orig.roughness;
+      mat.metalness = orig.metalness;
+      mat.envMapIntensity = orig.envMapIntensity;
+      mat.needsUpdate = true;
+    });
+    LEPM.sharedMatOriginals.clear();
+  }
+
+  function lepmRestoreRendererState() {
+    document.body.classList.remove(LEPM_BODY_CLASS);
+    lepmRestoreSharedMaterials();
+    lepmRestoreAllAniso();
+
+    if (LEPM.rendererOriginals) {
+      renderer.toneMapping = LEPM.rendererOriginals.toneMapping;
+      renderer.toneMappingExposure = LEPM.rendererOriginals.toneMappingExposure;
+      renderer.shadowMap.autoUpdate = LEPM.rendererOriginals.shadowAutoUpdate;
+      renderer.shadowMap.type = LEPM.rendererOriginals.shadowType;
+    }
+
+    if (typeof applyGraphicsSettings === 'function') {
+      applyGraphicsSettings();
+    } else {
+      const q = (SAVE.settings && SAVE.settings.graphics) || 'medium';
+      const dprCap = q === 'low' ? 1 : (q === 'medium' ? 1.5 : (q === 'high' ? 2 : 2.5));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+      renderer.shadowMap.enabled = q !== 'low';
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. NON-DESTRUCTIVE TEMPORARY LOW-QUALITY SPOOFING FOR SCENE BUILDERS
+  //    Never mutates SAVE.settings.graphics permanently or writes it to storage
+  // -------------------------------------------------------------------------
+  function lepmWithLowQuality(fn, ctx, args) {
+    if (!LEPM.enabled || !SAVE || !SAVE.settings) {
+      return fn.apply(ctx, args);
+    }
+    const prevGfx = SAVE.settings.graphics;
+    LEPM.spoofDepth++;
+    SAVE.settings.graphics = 'low';
+    try {
+      return fn.apply(ctx, args);
+    } finally {
+      LEPM.spoofDepth = Math.max(0, LEPM.spoofDepth - 1);
+      SAVE.settings.graphics = prevGfx;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 5. SCENE, MATERIAL, VRAM, OVERDRAW & DISTANCE-CULLING OPTIMISATIONS
+  // -------------------------------------------------------------------------
+  function lepmDisposeUnusedDetached(detachedSet) {
+    if (!detachedSet.size) return;
+    const stillUsed = new Set();
+    const texKeys = ['map', 'normalMap', 'roughnessMap', 'bumpMap', 'emissiveMap', 'metalnessMap', 'alphaMap'];
+    scene.traverse(obj => {
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (let i = 0; i < mats.length; i++) {
+        const m = mats[i];
+        if (!m) continue;
+        for (let k = 0; k < texKeys.length; k++) {
+          const t = m[texKeys[k]];
+          if (t && t.isTexture) stillUsed.add(t);
+        }
+      }
+    });
+    detachedSet.forEach(tex => {
+      if (tex && !tex.userData?.shared && !stillUsed.has(tex) && typeof tex.dispose === 'function') {
+        tex.dispose();
+      }
+    });
+  }
+
+  function lepmOptimizeCarForRace(racer) {
+    if (!racer || !racer.mesh) return;
+    const ud = racer.mesh.userData;
+    if (!ud) return;
+
+    // Disable heavy additive transparent overdraw quads while keeping emissive lights & contact shadow
+    if (ud.headlightCones) {
+      ud.headlightCones.visible = false;
+      ud.headlightCones = null;
+    }
+    if (ud.brakePool) {
+      ud.brakePool.visible = false;
+      ud.brakePool = null;
+      ud.brakePoolMat = null;
+    }
+    if (ud.nitroPool) {
+      ud.nitroPool.visible = false;
+      ud.nitroPool = null;
+      ud.nitroPoolMat = null;
+    }
+    if (Array.isArray(ud.brakeHalos)) {
+      for (let i = 0; i < ud.brakeHalos.length; i++) {
+        if (ud.brakeHalos[i]) ud.brakeHalos[i].visible = false;
+      }
+      ud.brakeHaloMat = null;
+    }
+    if (!racer.isPlayer && ud.underglowMesh) {
+      ud.underglowMesh.visible = false;
+    }
+  }
+
+  function lepmBuildSceneryCullList(track) {
+    LEPM.cullEntries = [];
+    LEPM.cullFrameCounter = 0;
+    LEPM.cullLastCamX = Infinity;
+    LEPM.cullLastCamZ = Infinity;
+
+    if (!track || !track.group) return;
+
+    const structural = new Set([
+      track.roadMesh,
+      track.kerbMesh,
+      track.railMesh,
+      track.groundMesh,
+      track.gantry
+    ]);
+
+    const box = new THREE.Box3();
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    const children = track.group.children;
+
+    for (let i = 0; i < children.length; i++) {
+      const obj = children[i];
+      if (!obj || structural.has(obj) || obj.isPoints || obj.isLineSegments || obj.isLight) continue;
+
+      // Never cull continuous track ribbons (road, kerbs, rails, bridge deck, shoulders) or sky dome
+      if (obj.isMesh && obj.geometry) {
+        const gType = obj.geometry.type;
+        if (gType === 'BufferGeometry') continue;
+        if (gType === 'SphereGeometry') continue;
+      }
+
+      box.setFromObject(obj);
+      if (box.isEmpty()) continue;
+      box.getCenter(center);
+      box.getSize(size);
+      const radius = size.length() * 0.5;
+
+      // Keep major horizon landmarks (mountains, cliffs, mesas, volcano peaks, skyline, tunnel, arches, lighthouse)
+      if (radius >= 18 || size.y >= 24) {
+        obj.traverse(ch => {
+          if (ch.isMesh && ch.geometry) {
+            if (!ch.geometry.boundingSphere) ch.geometry.computeBoundingSphere();
+            ch.frustumCulled = true;
+          }
+        });
+        continue;
+      }
+
+      obj.traverse(ch => {
+        if (ch.isMesh && ch.geometry) {
+          if (!ch.geometry.boundingSphere) ch.geometry.computeBoundingSphere();
+          ch.frustumCulled = true;
+        }
+      });
+
+      const maxDist = radius < 3.5 ? LEPM_CFG.smallPropCullDist : LEPM_CFG.mediumPropCullDist;
+      LEPM.cullEntries.push({
+        obj,
+        x: center.x,
+        z: center.z,
+        maxDistSq: maxDist * maxDist
+      });
+    }
+  }
+
+  function lepmUpdateSceneryCulling(force = false) {
+    const list = LEPM.cullEntries;
+    if (!LEPM.enabled || !list.length) return;
+
+    LEPM.cullFrameCounter++;
+    const cx = camera.position.x;
+    const cz = camera.position.z;
+    const moveSq = (cx - LEPM.cullLastCamX) ** 2 + (cz - LEPM.cullLastCamZ) ** 2;
+
+    if (!force && LEPM.cullFrameCounter < 4 && moveSq < 36) return;
+    LEPM.cullFrameCounter = 0;
+    LEPM.cullLastCamX = cx;
+    LEPM.cullLastCamZ = cz;
+
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      const dx = e.x - cx;
+      const dz = e.z - cz;
+      const vis = (dx * dx + dz * dz) <= e.maxDistSq;
+      if (e.obj.visible !== vis) e.obj.visible = vis;
+    }
+  }
+
+  function lepmOptimizeRaceScene() {
+    if (!LEPM.enabled) return;
+
+    lepmApplyRendererState(true);
+    lepmOptimizeSharedMaterials();
+
+    // 1. Free PMREM environment render target during races (huge fragment bandwidth & VRAM saving)
+    if (App.envRT) {
+      App.envRT.dispose();
+      App.envRT = null;
+    }
+    scene.environment = null;
+
+    // 2. Balance scene lighting & disable shadow casting cleanly
+    scene.traverse(obj => {
+      if (obj.isLight) {
+        obj.castShadow = false;
+        if (obj.isHemisphereLight) {
+          obj.intensity = Math.min(1.45, obj.intensity + 0.28);
+        } else if (obj.isDirectionalLight) {
+          obj.intensity = Math.min(1.5, obj.intensity * 1.08);
+        }
+      }
+    });
+
+    // 3. Tighten fog smoothly so culled roadside props dissolve naturally with zero pop-in
+    if (scene.fog && scene.fog.isFog) {
+      scene.fog.near = Math.min(scene.fog.near, LEPM_CFG.maxFogNear);
+      scene.fog.far = Math.min(scene.fog.far, LEPM_CFG.maxFogFar);
+    }
+
+    // 4. Strip secondary PBR maps on race scene materials, free non-shared VRAM & cap anisotropy
+    const detachedNonShared = new Set();
+    const seenMats = new Set();
+    const roadMat = App.track && App.track.roadMesh ? App.track.roadMesh.material : null;
+
+    scene.traverse(obj => {
+      if (!obj.isMesh) return;
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (let i = 0; i < mats.length; i++) {
+        const mat = mats[i];
+        if (!mat || seenMats.has(mat)) continue;
+        seenMats.add(mat);
+
+        const isRoad = mat === roadMat;
+
+        if (mat.isMeshStandardMaterial) {
+          if (mat.normalMap) {
+            if (!mat.normalMap.userData?.shared) detachedNonShared.add(mat.normalMap);
+            mat.normalMap = null;
+          }
+          if (mat.roughnessMap) {
+            if (!mat.roughnessMap.userData?.shared) detachedNonShared.add(mat.roughnessMap);
+            mat.roughnessMap = null;
+          }
+          if (mat.bumpMap) {
+            if (!mat.bumpMap.userData?.shared) detachedNonShared.add(mat.bumpMap);
+            mat.bumpMap = null;
+          }
+
+          // Without PMREM, cap high metalness so car paint & rims remain vibrant instead of dark
+          if (mat.metalness > 0.28) {
+            mat.metalness = 0.24;
+            mat.roughness = Math.max(0.32, Math.min(0.65, mat.roughness + 0.14));
+          } else {
+            mat.roughness = Math.max(0.55, mat.roughness);
+          }
+          mat.envMapIntensity = 0.0;
+          mat.needsUpdate = true;
+        }
+
+        if (mat.map) lepmSetTexAniso(mat.map, isRoad ? 2 : 1);
+        if (mat.emissiveMap) lepmSetTexAniso(mat.emissiveMap, 1);
+      }
+    });
+
+    lepmDisposeUnusedDetached(detachedNonShared);
+
+    // 5. Reduce transparent overdraw on vehicles
+    if (Array.isArray(App.racers)) {
+      for (let i = 0; i < App.racers.length; i++) {
+        lepmOptimizeCarForRace(App.racers[i]);
+      }
+    }
+
+    // 6. Reduce ambient weather / volcanic particle draw counts non-destructively
+    if (App.rain && App.rain.lines && App.rain.lines.geometry) {
+      const reducedVerts = Math.max(120, Math.floor(App.rain.count * 0.55) * 2);
+      App.rain.lines.geometry.setDrawRange(0, reducedVerts);
+    }
+    const anim = App.track && App.track.anim;
+    if (anim) {
+      if (anim.snow && anim.snow.points && anim.snow.points.geometry) {
+        anim.snow.points.geometry.setDrawRange(0, Math.max(48, Math.floor(anim.snow.count * 0.55)));
+      }
+      if (anim.dust && anim.dust.points && anim.dust.points.geometry) {
+        anim.dust.points.geometry.setDrawRange(0, Math.max(36, Math.floor(anim.dust.count * 0.55)));
+      }
+      if (anim.ash && anim.ash.points && anim.ash.points.geometry) {
+        anim.ash.points.geometry.setDrawRange(0, Math.max(24, Math.floor(anim.ash.count * 0.55)));
+      }
+      if (anim.embers && anim.embers.points && anim.embers.points.geometry) {
+        anim.embers.points.geometry.setDrawRange(0, Math.max(52, Math.floor(anim.embers.count * 0.5)));
+      }
+    }
+
+    // 7. Build roadside prop culling index & run initial culling pass
+    lepmBuildSceneryCullList(App.track);
+    lepmUpdateSceneryCulling(true);
+    LEPM.minimapFrameCounter = 0;
+    LEPM.particleCounter = 0;
+    LEPM.skidCounter = 0;
+  }
+
+  function lepmOptimizeGarageScene() {
+    if (!LEPM.enabled) return;
+
+    lepmApplyRendererState(true);
+    lepmOptimizeSharedMaterials();
+    LEPM.cullEntries = [];
+
+    const seenMats = new Set();
+    scene.traverse(obj => {
+      if (obj.isLight) obj.castShadow = false;
+      if (!obj.isMesh) return;
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (let i = 0; i < mats.length; i++) {
+        const mat = mats[i];
+        if (!mat || seenMats.has(mat)) continue;
+        seenMats.add(mat);
+
+        if (mat.isMeshStandardMaterial) {
+          mat.normalMap = null;
+          mat.roughnessMap = null;
+          mat.bumpMap = null;
+          mat.needsUpdate = true;
+        }
+        if (mat.map) lepmSetTexAniso(mat.map, 2);
+      }
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 6. 75 FPS DYNAMIC RESOLUTION SCALING (NO EXTRA RAF LOOP, VSYNC-AWARE)
+  // -------------------------------------------------------------------------
+  function lepmResetDrsWindow(resetScale = false) {
+    const d = LEPM.drs;
+    if (resetScale) {
+      d.scale = LEPM_CFG.scaleDefault;
+      d.upCooldown = LEPM_CFG.upCooldownBaseSec;
+    }
+    d.emaMs = LEPM_CFG.targetMs;
+    d.lastStamp = performance.now();
+    d.warmup = LEPM_CFG.warmupSec;
+    d.cooldown = 0;
+    d.windowFrames = 0;
+    d.windowMisses = 0;
+    d.cleanStreakSec = 0;
+  }
+
+  function lepmStepDrs() {
+    if (!LEPM.enabled || App.mode !== 'race' || App.paused || App.raceFinished) return;
+
+    const d = LEPM.drs;
+    const now = performance.now();
+    if (d.lastStamp <= 0) {
+      d.lastStamp = now;
+      return;
+    }
+
+    const rawMs = now - d.lastStamp;
+    d.lastStamp = now;
+
+    // Ignore tab-switch or long hitch spikes so they don't corrupt averages
+    if (rawMs <= 0.5 || rawMs > 120) return;
+
+    const dtSec = rawMs * 0.001;
+
+    if (d.warmup > 0) {
+      d.warmup -= dtSec;
+      return;
+    }
+
+    // Smooth exponential moving average of real frame time
+    d.emaMs = d.emaMs * 0.90 + rawMs * 0.10;
+    d.windowFrames++;
+    if (rawMs > LEPM_CFG.missFrameMs) {
+      d.windowMisses++;
+      d.cleanStreakSec = 0;
+    } else {
+      d.cleanStreakSec += dtSec;
+    }
+
+    if (d.cooldown > 0) {
+      d.cooldown -= dtSec;
+      return;
+    }
+
+    if (d.windowFrames < 36) return;
+
+    const missRate = d.windowMisses / d.windowFrames;
+
+    // Sustained frame time above 75Hz budget -> step internal resolution down
+    if (
+      (d.emaMs > LEPM_CFG.downTriggerMs || missRate > LEPM_CFG.missRateTrigger) &&
+      d.scale > LEPM_CFG.scaleMin + 0.005
+    ) {
+      const nextScale = Math.max(LEPM_CFG.scaleMin, d.scale - LEPM_CFG.scaleDownStep);
+      lepmApplyResolution(nextScale, false);
+      d.cooldown = LEPM_CFG.downCooldownSec;
+      // Exponential backoff on future upscales so resolution settles instead of hunting
+      d.upCooldown = Math.min(LEPM_CFG.upCooldownMaxSec, d.upCooldown * 1.45);
+      d.windowFrames = 0;
+      d.windowMisses = 0;
+      d.cleanStreakSec = 0;
+      return;
+    }
+
+    // Sustained rock-solid 75 FPS with zero drops -> cautiously restore clarity
+    if (
+      d.emaMs <= LEPM_CFG.upTriggerMs &&
+      d.cleanStreakSec >= d.upCooldown &&
+      d.scale < LEPM_CFG.scaleMax - 0.005
+    ) {
+      const nextScale = Math.min(LEPM_CFG.scaleMax, d.scale + LEPM_CFG.scaleUpStep);
+      lepmApplyResolution(nextScale, false);
+      d.cooldown = d.upCooldown;
+      d.windowFrames = 0;
+      d.windowMisses = 0;
+      d.cleanStreakSec = 0;
+      return;
+    }
+
+    // Roll sampling window smoothly
+    if (d.windowFrames >= 90) {
+      d.windowFrames = Math.floor(d.windowFrames * 0.5);
+      d.windowMisses = Math.floor(d.windowMisses * 0.5);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 7. ENABLE / DISABLE ORCHESTRATOR
+  // -------------------------------------------------------------------------
+  function lepmSetEnabled(nextState, announce = true) {
+    const target = !!nextState;
+    if (LEPM.enabled === target) {
+      lepmSyncToggleUI();
+      return;
+    }
+
+    LEPM.enabled = target;
+    lepmSavePref();
+    lepmSyncToggleUI();
+
+    if (LEPM.enabled) {
+      lepmResetDrsWindow(true);
+      lepmApplyRendererState(true);
+      if (App.mode === 'garage') {
+        App.buildGarageScene();
+      } else if (App.mode === 'race') {
+        lepmOptimizeRaceScene();
+      }
+      if (announce && typeof showToast === 'function') {
+        showToast('Low-End Performance Mode: ON (75 FPS Target)');
+      }
+    } else {
+      LEPM.cullEntries = [];
+      lepmRestoreRendererState();
+      if (App.mode === 'garage') {
+        App.buildGarageScene();
+      }
+      if (announce && typeof showToast === 'function') {
+        showToast('Low-End Performance Mode: OFF');
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 8. EXISTING SETTINGS MENU INTEGRATION (SINGLE MATCHING TOGGLE)
+  // -------------------------------------------------------------------------
+  function lepmSyncToggleUI() {
+    const el = document.getElementById(LEPM_TOGGLE_ID);
+    if (el) el.checked = LEPM.enabled;
+  }
+
+  function lepmInjectSettingsToggle() {
+    if (document.getElementById(LEPM_TOGGLE_ID)) {
+      lepmSyncToggleUI();
+      return;
+    }
+
+    const gfxSelect = document.getElementById('set-graphics');
+    const gfxRow = gfxSelect ? gfxSelect.closest('.setting-row') : null;
+    const panel = gfxRow ? gfxRow.parentElement : document.querySelector('#screen-settings .panel');
+    if (!panel) return;
+
+    const row = document.createElement('div');
+    row.className = 'setting-row';
+    row.id = LEPM_ROW_ID;
+
+    const label = document.createElement('label');
+    label.setAttribute('for', LEPM_TOGGLE_ID);
+    label.textContent = 'Low-End Performance Mode';
+
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.id = LEPM_TOGGLE_ID;
+    input.checked = LEPM.enabled;
+    input.addEventListener('change', e => {
+      if (typeof AudioEngine !== 'undefined' && typeof AudioEngine.playClick === 'function') {
+        AudioEngine.playClick();
+      }
+      lepmSetEnabled(!!e.target.checked, true);
+    });
+
+    row.append(label, input);
+
+    if (gfxRow && gfxRow.parentElement === panel) {
+      gfxRow.insertAdjacentElement('afterend', row);
+    } else {
+      panel.appendChild(row);
+    }
+  }
+
+  lepmInjectSettingsToggle();
+
+  // -------------------------------------------------------------------------
+  // 9. NON-DESTRUCTIVE ENGINE HOOKS (PRESERVING ALL ORIGINAL METHODS)
+  // -------------------------------------------------------------------------
+  function lepmAfter(res, fn) {
+    if (res && typeof res.then === 'function') {
+      return res.then(val => { fn(); return val; });
+    }
+    fn();
+    return res;
+  }
+
+  if (typeof App.init === 'function' && !App.init.__apexLepmWrapped) {
+    const origInit = App.init;
+    const wrappedInit = function () {
+      const res = lepmWithLowQuality(origInit, this, arguments);
+      return lepmAfter(res, () => {
+        lepmInjectSettingsToggle();
+        if (LEPM.enabled) {
+          lepmResetDrsWindow(true);
+          lepmOptimizeGarageScene();
+        }
+      });
+    };
+    wrappedInit.__apexLepmWrapped = true;
+    App.init = wrappedInit;
+  }
+
+  if (typeof App.buildGarageScene === 'function' && !App.buildGarageScene.__apexLepmWrapped) {
+    const origBuildGarage = App.buildGarageScene;
+    const wrappedBuildGarage = function () {
+      const res = lepmWithLowQuality(origBuildGarage, this, arguments);
+      return lepmAfter(res, () => {
+        if (LEPM.enabled) {
+          lepmResetDrsWindow(false);
+          lepmOptimizeGarageScene();
+        }
+      });
+    };
+    wrappedBuildGarage.__apexLepmWrapped = true;
+    App.buildGarageScene = wrappedBuildGarage;
+  }
+
+  if (typeof App.loadGarageVehicle === 'function' && !App.loadGarageVehicle.__apexLepmWrapped) {
+    const origLoadCar = App.loadGarageVehicle;
+    const wrappedLoadCar = function () {
+      const res = lepmWithLowQuality(origLoadCar, this, arguments);
+      return lepmAfter(res, () => {
+        if (LEPM.enabled && this.garageCarMesh) {
+          this.garageCarMesh.traverse(obj => {
+            if (!obj.isMesh) return;
+            obj.castShadow = false;
+            obj.receiveShadow = false;
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (let i = 0; i < mats.length; i++) {
+              const m = mats[i];
+              if (!m) continue;
+              if (m.isMeshStandardMaterial) {
+                m.normalMap = null;
+                m.roughnessMap = null;
+                m.bumpMap = null;
+                m.needsUpdate = true;
+              }
+              if (m.map) lepmSetTexAniso(m.map, 2);
+            }
+          });
+        }
+      });
+    };
+    wrappedLoadCar.__apexLepmWrapped = true;
+    App.loadGarageVehicle = wrappedLoadCar;
+  }
+
+  if (typeof App.startRace === 'function' && !App.startRace.__apexLepmWrapped) {
+    const origStartRace = App.startRace;
+    const wrappedStartRace = function () {
+      const res = lepmWithLowQuality(origStartRace, this, arguments);
+      return lepmAfter(res, () => {
+        if (LEPM.enabled) {
+          lepmResetDrsWindow(true);
+          lepmOptimizeRaceScene();
+        }
+      });
+    };
+    wrappedStartRace.__apexLepmWrapped = true;
+    App.startRace = wrappedStartRace;
+  }
+
+  if (typeof App.updateCameraAndHUD === 'function' && !App.updateCameraAndHUD.__apexLepmWrapped) {
+    const origUpdateCamHUD = App.updateCameraAndHUD;
+    const wrappedUpdateCamHUD = function () {
+      const res = origUpdateCamHUD.apply(this, arguments);
+      if (LEPM.enabled && this.mode === 'race' && !this.paused && !this.raceFinished) {
+        lepmUpdateSceneryCulling(false);
+        lepmStepDrs();
+      }
+      return res;
+    };
+    wrappedUpdateCamHUD.__apexLepmWrapped = true;
+    App.updateCameraAndHUD = wrappedUpdateCamHUD;
+  }
+
+  if (typeof App.drawMinimap === 'function' && !App.drawMinimap.__apexLepmWrapped) {
+    const origDrawMinimap = App.drawMinimap;
+    const wrappedDrawMinimap = function () {
+      if (LEPM.enabled) {
+        LEPM.minimapFrameCounter++;
+        // Render 2D minimap every 2nd frame (~37.5Hz at 75 FPS) to cut canvas compositing overhead
+        if (LEPM.minimapFrameCounter > 1 && (LEPM.minimapFrameCounter & 1) === 1) {
+          return;
+        }
+      }
+      return origDrawMinimap.apply(this, arguments);
+    };
+    wrappedDrawMinimap.__apexLepmWrapped = true;
+    App.drawMinimap = wrappedDrawMinimap;
+  }
+
+  if (typeof App.togglePause === 'function' && !App.togglePause.__apexLepmWrapped) {
+    const origTogglePause = App.togglePause;
+    const wrappedTogglePause = function () {
+      const res = origTogglePause.apply(this, arguments);
+      return lepmAfter(res, () => {
+        if (LEPM.enabled && !this.paused) {
+          lepmResetDrsWindow(false);
+        }
+      });
+    };
+    wrappedTogglePause.__apexLepmWrapped = true;
+    App.togglePause = wrappedTogglePause;
+  }
+
+  if (typeof App.syncSettingsUI === 'function' && !App.syncSettingsUI.__apexLepmWrapped) {
+    const origSyncUI = App.syncSettingsUI;
+    const wrappedSyncUI = function () {
+      const res = origSyncUI.apply(this, arguments);
+      lepmInjectSettingsToggle();
+      lepmSyncToggleUI();
+      if (LEPM.enabled) {
+        lepmApplyRendererState(true);
+      }
+      return res;
+    };
+    wrappedSyncUI.__apexLepmWrapped = true;
+    App.syncSettingsUI = wrappedSyncUI;
+  }
+
+  // Halve non-essential particle & symmetrical skid-mark spawns in Low-End Mode
+  if (typeof ParticlePool !== 'undefined' && ParticlePool.prototype && !ParticlePool.prototype.spawn.__apexLepmWrapped) {
+    const origSpawn = ParticlePool.prototype.spawn;
+    const wrappedSpawn = function () {
+      if (LEPM.enabled) {
+        LEPM.particleCounter++;
+        if ((LEPM.particleCounter & 1) === 1) return;
+      }
+      return origSpawn.apply(this, arguments);
+    };
+    wrappedSpawn.__apexLepmWrapped = true;
+    ParticlePool.prototype.spawn = wrappedSpawn;
+  }
+
+  if (typeof SkidMarkPool !== 'undefined' && SkidMarkPool.prototype && !SkidMarkPool.prototype.place.__apexLepmWrapped) {
+    const origPlace = SkidMarkPool.prototype.place;
+    const wrappedPlace = function () {
+      if (LEPM.enabled) {
+        // Alternate per left/right wheel pair so tyre tracks remain symmetrical
+        const skip = ((LEPM.skidCounter >> 1) & 1) === 1;
+        LEPM.skidCounter++;
+        if (skip) return;
+      }
+      return origPlace.apply(this, arguments);
+    };
+    wrappedPlace.__apexLepmWrapped = true;
+    SkidMarkPool.prototype.place = wrappedPlace;
+  }
+
+  // Re-enforce Low-End pixel ratio after original window resize or Graphics Quality change
+  window.addEventListener('resize', () => {
+    if (!LEPM.enabled) return;
+    lepmResetDrsWindow(false);
+    lepmApplyRendererState(true);
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && LEPM.enabled) {
+      lepmResetDrsWindow(false);
+    }
+  });
+
+  const gfxSelectEl = document.getElementById('set-graphics');
+  if (gfxSelectEl) {
+    gfxSelectEl.addEventListener('change', () => {
+      if (!LEPM.enabled) return;
+      lepmResetDrsWindow(false);
+      lepmApplyRendererState(true);
+    });
+  }
+
+  // If the game already booted before this block executed and preference was saved ON, apply now
+  if (LEPM.enabled && (App.garageCarMesh || App.track)) {
+    lepmResetDrsWindow(true);
+    if (App.mode === 'garage') {
+      App.buildGarageScene();
+    } else if (App.mode === 'race') {
+      lepmOptimizeRaceScene();
+    }
+  }
+
+  console.info('[ApexLEPM] Low-End Performance Mode installed (currently ' + (LEPM.enabled ? 'ON' : 'OFF') + ').');
+})();
+    
   })();
   </script>
 </body>
