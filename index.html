@@ -20947,6 +20947,584 @@
 
   console.info('[ApexCosmetics] Part 3B/3 (Garage Showroom Sub-Tab UI & Orbit Polish) installed.');
 })();
+    /* =========================================================================
+32. AUDIT BUGFIX PATCH: SHOWROOM UI, UNOWNED CAR LEAK, LEPM & COSMETICS POLISH
+    Append-only patch for Sections 25–31B (place right before final `})();`)
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (typeof THREE === 'undefined' || typeof App === 'undefined' || typeof SAVE === 'undefined') {
+    console.warn('[ApexFix32] Paste right before the final closing })(); of the main <script>.');
+    return;
+  }
+  if (window.__apexFix32Installed) return;
+  window.__apexFix32Installed = true;
+
+  const COS = window.__ApexCosmetics || null;
+  const trackedCarbonTextures = new Set();
+  const TEX_KEYS = ['map', 'normalMap', 'roughnessMap', 'bumpMap', 'emissiveMap', 'metalnessMap'];
+
+  let garageBuildCount = 0;
+  let protectedArches = [];
+  let studioFxWatchTimer = 0;
+
+  function isLepmActive() {
+    return document.body.classList.contains('apex-lepm-active');
+  }
+
+  function getEffectiveRoom() {
+    return (COS && COS.showrooms && typeof COS.showrooms.getEffectiveShowroomId === 'function')
+      ? COS.showrooms.getEffectiveShowroomId()
+      : 'default';
+  }
+
+  function computeNormalAniso() {
+    const cap = (typeof renderer !== 'undefined' && renderer && renderer.capabilities && typeof renderer.capabilities.getMaxAnisotropy === 'function')
+      ? renderer.capabilities.getMaxAnisotropy()
+      : 8;
+    const q = (SAVE.settings && SAVE.settings.graphics) || 'medium';
+    const qCap = q === 'low' ? 4 : (q === 'medium' ? 8 : 16);
+    return Math.max(1, Math.min(qCap, cap));
+  }
+
+  // -------------------------------------------------------------------------
+  // 1. WHITE STUDIO READABILITY SCRIMS FOR CAREER, SETUP, AWARDS & SETTINGS
+  // -------------------------------------------------------------------------
+  if (!document.getElementById('apex-fix32-style')) {
+    const style = document.createElement('style');
+    style.id = 'apex-fix32-style';
+    style.textContent = `
+      body.cos-room-studio #screen-career,
+      body.cos-room-studio #screen-setup,
+      body.cos-room-studio #screen-achievements,
+      body.cos-room-studio #screen-settings {
+        background: rgba(9, 11, 16, 0.78);
+      }
+      body.cos-room-studio #screen-career .item-card,
+      body.cos-room-studio #screen-setup .item-card,
+      body.cos-room-studio #screen-achievements .item-card {
+        background: rgba(14, 18, 28, 0.88);
+        border-color: rgba(255, 255, 255, 0.16);
+      }
+      body.cos-room-studio #screen-career .item-card:hover:not(.locked),
+      body.cos-room-studio #screen-setup .item-card:hover:not(.locked),
+      body.cos-room-studio #screen-achievements .item-card:hover:not(.locked) {
+        background: rgba(22, 28, 44, 0.94);
+      }
+      body.cos-room-studio #screen-career .item-card.completed,
+      body.cos-room-studio #screen-achievements .item-card.completed {
+        background: rgba(16, 38, 28, 0.9);
+      }
+      body.cos-room-studio #screen-career .tabs {
+        background: rgba(14, 18, 28, 0.85);
+      }
+      body.cos-room-studio .garage-viewport-hint {
+        background: rgba(9, 11, 16, 0.78);
+        color: #f8fafc;
+      }
+    `;
+    document.head?.appendChild(style);
+  }
+
+  // Fallback CSS reset guard in case Section 24 is absent
+  if (!document.getElementById('apex-fix24-reset') && !document.getElementById('apex-fix32-reset')) {
+    const resetEl = document.createElement('style');
+    resetEl.id = 'apex-fix32-reset';
+    resetEl.textContent =
+      '\x2a { box-sizing: border-box; margin: 0; padding: 0; ' +
+      '-webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }';
+    document.head?.prepend(resetEl);
+  }
+
+  // -------------------------------------------------------------------------
+  // 2. DEDUPLICATE & VALIDATE PRESTIGE PROGRESS ARRAYS (CAREER & AWARDS)
+  // -------------------------------------------------------------------------
+  const validCareerIds = new Set();
+  if (typeof CAREER_TIERS !== 'undefined' && Array.isArray(CAREER_TIERS)) {
+    for (let t = 0; t < CAREER_TIERS.length; t++) {
+      const evs = CAREER_TIERS[t] && CAREER_TIERS[t].events;
+      if (!Array.isArray(evs)) continue;
+      for (let e = 0; e < evs.length; e++) {
+        if (evs[e] && evs[e].id) validCareerIds.add(evs[e].id);
+      }
+    }
+  }
+
+  const validAchIds = new Set();
+  if (typeof ACHIEVEMENTS !== 'undefined' && Array.isArray(ACHIEVEMENTS)) {
+    for (let i = 0; i < ACHIEVEMENTS.length; i++) {
+      if (ACHIEVEMENTS[i] && ACHIEVEMENTS[i].id) validAchIds.add(ACHIEVEMENTS[i].id);
+    }
+  }
+
+  function sanitizeArray(arr, validSet) {
+    if (!Array.isArray(arr)) return { next: [], changed: true };
+    const seen = new Set();
+    const out = [];
+    let changed = false;
+    for (let i = 0; i < arr.length; i++) {
+      const id = arr[i];
+      if (typeof id !== 'string' || seen.has(id) || (validSet.size > 0 && !validSet.has(id))) {
+        changed = true;
+        continue;
+      }
+      seen.add(id);
+      out.push(id);
+    }
+    return { next: out, changed };
+  }
+
+  function sanitizeProgressArrays(saveIfChanged = false) {
+    const cRes = sanitizeArray(SAVE.completedEvents, validCareerIds);
+    const aRes = sanitizeArray(SAVE.achievements, validAchIds);
+    if (cRes.changed) SAVE.completedEvents = cRes.next;
+    if (aRes.changed) SAVE.achievements = aRes.next;
+    if ((cRes.changed || aRes.changed) && saveIfChanged && typeof persistSave === 'function') {
+      persistSave();
+    }
+  }
+
+  if (COS) {
+    COS.getCareerProgress = function () {
+      sanitizeProgressArrays(false);
+      return {
+        done: SAVE.completedEvents.length,
+        total: validCareerIds.size || 15
+      };
+    };
+    COS.getAchievementProgress = function () {
+      sanitizeProgressArrays(false);
+      return {
+        done: SAVE.achievements.length,
+        total: validAchIds.size || 9
+      };
+    };
+    COS.checkRequirement = function (req) {
+      if (!req) return { met: true, shortLabel: '', detail: '' };
+      if (req === 'career_all') {
+        const p = COS.getCareerProgress();
+        return {
+          met: p.done >= p.total,
+          shortLabel: `${p.done}/${p.total} LVL`,
+          detail: `Complete all Career levels (${p.done}/${p.total})`
+        };
+      }
+      if (req === 'ach_all') {
+        const p = COS.getAchievementProgress();
+        return {
+          met: p.done >= p.total,
+          shortLabel: `${p.done}/${p.total} AWD`,
+          detail: `Unlock all Achievements (${p.done}/${p.total})`
+        };
+      }
+      return { met: true, shortLabel: '', detail: '' };
+    };
+  }
+
+  sanitizeProgressArrays(true);
+
+  // -------------------------------------------------------------------------
+  // 3. EXPOSED CARBON UV MOIRÉ FIX, LEPM ANISOTROPY & CHAMELEON FAST-PATH
+  // -------------------------------------------------------------------------
+  function computeChameleonCols(primaryHex, accentHex) {
+    const baseCol = new THREE.Color(primaryHex || '#e63946');
+    const edgeCol = new THREE.Color(accentHex || '#00e5ff');
+    const dist = Math.hypot(baseCol.r - edgeCol.r, baseCol.g - edgeCol.g, baseCol.b - edgeCol.b);
+    const hslA = { h: 0, s: 0, l: 0 };
+    const hslB = { h: 0, s: 0, l: 0 };
+    baseCol.getHSL(hslA);
+    edgeCol.getHSL(hslB);
+
+    if (dist < 0.22 || hslB.s < 0.18) {
+      edgeCol.setHSL((hslA.h + 0.36) % 1, 0.88, 0.52);
+      edgeCol.getHSL(hslB);
+    }
+    let dh = hslB.h - hslA.h;
+    if (dh > 0.5) dh -= 1;
+    if (dh < -0.5) dh += 1;
+    const midCol = new THREE.Color().setHSL(
+      ((hslA.h + dh * 0.5) % 1 + 1) % 1,
+      Math.max(0.75, (hslA.s + hslB.s) * 0.55),
+      Math.min(0.62, Math.max(0.40, (hslA.l + hslB.l) * 0.54))
+    );
+    return { midCol, edgeCol };
+  }
+
+  function fixCarbonOnVehicle(root, isGarage) {
+    if (!root || !root.userData || !root.userData.paintMat) return;
+    const mat = root.userData.paintMat;
+    if (root.userData.apexFinishId !== 'carbon' || !mat.map || !mat.map.isTexture) return;
+
+    const tex = mat.map;
+    trackedCarbonTextures.add(tex);
+    // Reduce ExtrudeGeometry body moiré while keeping weave crisp on mirrors/spoilers
+    if (tex.repeat.x !== 1.85 || tex.repeat.y !== 1.85) {
+      tex.repeat.set(1.85, 1.85);
+      tex.needsUpdate = true;
+    }
+    const desiredAniso = isLepmActive() ? (isGarage ? 2 : 1) : computeNormalAniso();
+    if (tex.anisotropy !== desiredAniso) {
+      tex.anisotropy = desiredAniso;
+      tex.needsUpdate = true;
+    }
+  }
+
+  function syncActiveSceneAnisotropy() {
+    const lepm = isLepmActive();
+    const isGarage = App.mode === 'garage';
+    const targetAniso = lepm ? (isGarage ? 2 : 1) : computeNormalAniso();
+    const roadMat = (App.track && App.track.roadMesh) ? App.track.roadMesh.material : null;
+    const visited = new WeakSet();
+
+    trackedCarbonTextures.forEach(tex => {
+      if (!tex || !tex.isTexture) return;
+      visited.add(tex);
+      if (tex.anisotropy !== targetAniso) {
+        tex.anisotropy = targetAniso;
+        tex.needsUpdate = true;
+      }
+    });
+
+    if (typeof scene !== 'undefined' && scene) {
+      scene.traverse(obj => {
+        if (lepm) {
+          if (obj.isLight) obj.castShadow = false;
+          if (obj.isMesh) {
+            obj.castShadow = false;
+            obj.receiveShadow = false;
+          }
+        }
+        if (!obj.isMesh || !obj.material) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (let i = 0; i < mats.length; i++) {
+          const mat = mats[i];
+          if (!mat) continue;
+          const isRoad = mat === roadMat;
+          for (let k = 0; k < TEX_KEYS.length; k++) {
+            const t = mat[TEX_KEYS[k]];
+            if (!t || !t.isTexture || visited.has(t)) continue;
+            visited.add(t);
+            const limit = lepm ? (isGarage || isRoad ? 2 : 1) : targetAniso;
+            if (lepm ? t.anisotropy > limit : t.anisotropy !== limit) {
+              t.anisotropy = limit;
+              t.needsUpdate = true;
+            }
+          }
+        }
+      });
+    }
+  }
+
+  function syncGarageHeadlights() {
+    if (App.mode !== 'garage' || !App.garageCarMesh || !App.garageCarMesh.userData) return;
+    const cones = App.garageCarMesh.userData.headlightCones;
+    if (!cones) return;
+    const room = getEffectiveRoom();
+    const brightDayRoom = room === 'studio' || room === 'rooftop';
+    cones.visible = !brightDayRoom && !isLepmActive();
+  }
+
+  // Wrap COS.applyPaintFinishToVehicle to avoid redundant Chameleon shader recompiles
+  if (COS && typeof COS.applyPaintFinishToVehicle === 'function' && !COS.applyPaintFinishToVehicle.__apexFix32Wrapped) {
+    const origApplyFinish = COS.applyPaintFinishToVehicle;
+    const wrappedApplyFinish = function (root, finishId, cust, isGarage) {
+      const mat = root && root.userData && root.userData.paintMat;
+      const lepm = isLepmActive();
+
+      if (
+        finishId === 'chameleon' &&
+        mat &&
+        mat.userData &&
+        mat.userData.apexChameleonUniforms &&
+        mat.userData.__apexFix32ChamMode === `${lepm ? 1 : 0}_${isGarage ? 1 : 0}`
+      ) {
+        const primaryHex = (cust && cust.primary) || '#e63946';
+        const accentHex = (cust && cust.accent) || '#00e5ff';
+        const pal = computeChameleonCols(primaryHex, accentHex);
+        mat.color.set(primaryHex);
+        mat.userData.apexChameleonUniforms.uApexChamMid.value.copy(pal.midCol);
+        mat.userData.apexChameleonUniforms.uApexChamEdge.value.copy(pal.edgeCol);
+        mat.envMapIntensity = (lepm && !isGarage) ? 0.0 : (1.78 * (isGarage ? 1.15 : 1.0));
+        root.userData.apexFinishId = 'chameleon';
+        root.userData.apexFinishCust = { primary: primaryHex, accent: accentHex };
+        return;
+      }
+
+      const res = origApplyFinish.apply(this, arguments);
+      if (finishId === 'chameleon' && mat && mat.userData) {
+        mat.userData.__apexFix32ChamMode = `${lepm ? 1 : 0}_${isGarage ? 1 : 0}`;
+      }
+      fixCarbonOnVehicle(root, isGarage);
+      return res;
+    };
+    wrappedApplyFinish.__apexFix32Wrapped = true;
+    COS.applyPaintFinishToVehicle = wrappedApplyFinish;
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. SINGLE-PASS PMREM ON CUSTOM SHOWROOMS + GARAGE LIFECYCLE GUARDS
+  // -------------------------------------------------------------------------
+  if (typeof App.buildGarageScene === 'function' && !App.buildGarageScene.__apexFix32Wrapped) {
+    const origBuildGarage = App.buildGarageScene;
+    const wrappedBuildGarage = function () {
+      garageBuildCount++;
+      protectedArches = [];
+      studioFxWatchTimer = 0;
+
+      const room = getEffectiveRoom();
+      const skipCorePmrem =
+        room !== 'default' &&
+        typeof pmremGen !== 'undefined' &&
+        pmremGen &&
+        typeof pmremGen.fromScene === 'function';
+
+      let origFromScene = null;
+      if (skipCorePmrem) {
+        origFromScene = pmremGen.fromScene;
+        let skippedFirst = false;
+        pmremGen.fromScene = function () {
+          if (!skippedFirst) {
+            skippedFirst = true;
+            pmremGen.fromScene = origFromScene;
+            return { texture: null, dispose() {} };
+          }
+          return origFromScene.apply(this, arguments);
+        };
+      }
+
+      try {
+        return origBuildGarage.apply(this, arguments);
+      } finally {
+        if (origFromScene && pmremGen.fromScene !== origFromScene) {
+          pmremGen.fromScene = origFromScene;
+        }
+        fixCarbonOnVehicle(this.garageCarMesh, true);
+        syncGarageHeadlights();
+        syncActiveSceneAnisotropy();
+      }
+    };
+    wrappedBuildGarage.__apexFix32Wrapped = true;
+    App.buildGarageScene = wrappedBuildGarage;
+  }
+
+  if (typeof App.loadGarageVehicle === 'function' && !App.loadGarageVehicle.__apexFix32Wrapped) {
+    const origLoadCar = App.loadGarageVehicle;
+    const wrappedLoadCar = function () {
+      const res = origLoadCar.apply(this, arguments);
+      fixCarbonOnVehicle(this.garageCarMesh, true);
+      syncGarageHeadlights();
+      if (isLepmActive()) syncActiveSceneAnisotropy();
+      return res;
+    };
+    wrappedLoadCar.__apexFix32Wrapped = true;
+    App.loadGarageVehicle = wrappedLoadCar;
+  }
+
+  // -------------------------------------------------------------------------
+  // 5. PREVENT UNOWNED CAR LEAKS ON ANY GARAGE EXIT (INCL. AWARDS SHORTCUT)
+  // -------------------------------------------------------------------------
+  if (typeof App.showScreen === 'function' && !App.showScreen.__apexFix32Wrapped) {
+    const origShowScreen = App.showScreen;
+    const wrappedShowScreen = function (id) {
+      const leavingGarageForMenu = id !== 'screen-garage' && id !== 'screen-hud' && this.mode === 'garage';
+      const hadWrongCar = leavingGarageForMenu && this.garageSelectedCar !== SAVE.selectedCar;
+      const buildsBefore = garageBuildCount;
+
+      if (hadWrongCar) {
+        this.garagePreviewUpgrade = null;
+        this.garageSelectedCar = SAVE.selectedCar;
+      }
+
+      const res = origShowScreen.apply(this, arguments);
+
+      if (hadWrongCar && this.mode === 'garage' && garageBuildCount === buildsBefore) {
+        this.loadGarageVehicle(SAVE.selectedCar);
+        if (id === 'screen-menu' && typeof this.refreshMenu === 'function') {
+          this.refreshMenu();
+        }
+      }
+      return res;
+    };
+    wrappedShowScreen.__apexFix32Wrapped = true;
+    App.showScreen = wrappedShowScreen;
+  }
+
+  // -------------------------------------------------------------------------
+  // 6. LEPM TUNNEL / ARCH CULLING GUARD + RACE CARBON ANISOTROPY
+  // -------------------------------------------------------------------------
+  function collectProtectedArches(track) {
+    const out = [];
+    if (!track || !track.group || !track.cfg) return out;
+    const cid = track.cfg.id;
+    if (cid !== 'alpine' && cid !== 'caldera') return out;
+
+    const children = track.group.children;
+    for (let i = 0; i < children.length; i++) {
+      const obj = children[i];
+      if (!obj || obj.type !== 'Group' || obj === track.gantry) continue;
+
+      let isArch = false;
+      for (let c = 0; c < obj.children.length; c++) {
+        const ch = obj.children[c];
+        const g = ch && ch.geometry;
+        if (!g || !g.parameters) continue;
+        if (
+          (g.type === 'CylinderGeometry' && g.parameters.radiusTop >= 8) ||
+          (g.type === 'TorusGeometry' && g.parameters.radius >= 8)
+        ) {
+          isArch = true;
+          break;
+        }
+      }
+      if (isArch) {
+        obj.visible = true;
+        out.push(obj);
+      }
+    }
+    return out;
+  }
+
+  if (typeof App.startRace === 'function' && !App.startRace.__apexFix32Wrapped) {
+    const origStartRace = App.startRace;
+    const wrappedStartRace = function () {
+      studioFxWatchTimer = 0;
+      protectedArches = [];
+      const res = origStartRace.apply(this, arguments);
+
+      const postRaceInit = () => {
+        if (this.player && this.player.mesh) {
+          fixCarbonOnVehicle(this.player.mesh, false);
+        }
+        if (isLepmActive()) {
+          protectedArches = collectProtectedArches(this.track);
+          syncActiveSceneAnisotropy();
+        }
+      };
+
+      if (res && typeof res.then === 'function') {
+        return res.then(v => { postRaceInit(); return v; });
+      }
+      postRaceInit();
+      return res;
+    };
+    wrappedStartRace.__apexFix32Wrapped = true;
+    App.startRace = wrappedStartRace;
+  }
+
+  // -------------------------------------------------------------------------
+  // 7. WHITE STUDIO FX CONTRAST BOOST + PER-FRAME ARCH VISIBILITY ENFORCER
+  // -------------------------------------------------------------------------
+  if (COS && COS.fx) {
+    if (typeof COS.fx.triggerNitroPreview === 'function' && !COS.fx.triggerNitroPreview.__apexFix32Wrapped) {
+      const origNitroPrev = COS.fx.triggerNitroPreview;
+      COS.fx.triggerNitroPreview = function () {
+        if (getEffectiveRoom() === 'studio') studioFxWatchTimer = 2.0;
+        return origNitroPrev.apply(this, arguments);
+      };
+      COS.fx.triggerNitroPreview.__apexFix32Wrapped = true;
+    }
+    if (typeof COS.fx.triggerSmokePreview === 'function' && !COS.fx.triggerSmokePreview.__apexFix32Wrapped) {
+      const origSmokePrev = COS.fx.triggerSmokePreview;
+      COS.fx.triggerSmokePreview = function () {
+        if (getEffectiveRoom() === 'studio') studioFxWatchTimer = 2.4;
+        return origSmokePrev.apply(this, arguments);
+      };
+      COS.fx.triggerSmokePreview.__apexFix32Wrapped = true;
+    }
+  }
+
+  function adjustStudioFxParticles() {
+    if (typeof scene === 'undefined' || !scene) return;
+    const children = scene.children;
+    for (let i = 0; i < children.length; i++) {
+      const grp = children[i];
+      if (!grp || grp.type !== 'Group' || grp === App.garageCarMesh || grp.children.length < 20) continue;
+
+      // Identify GarageFxEngine group by its 0.24-radius preview particle spheres
+      const first = grp.children[0];
+      if (!first || !first.isMesh || !first.geometry || first.geometry.type !== 'SphereGeometry' || first.geometry.parameters?.radius !== 0.24) {
+        continue;
+      }
+
+      for (let c = 0; c < grp.children.length; c++) {
+        const m = grp.children[c];
+        if (!m || !m.isMesh || !m.visible || !m.material) continue;
+        const mat = m.material;
+
+        if (m.geometry.type === 'SphereGeometry') {
+          const hex = mat.color.getHex();
+          if (mat.blending === THREE.AdditiveBlending) {
+            mat.blending = THREE.NormalBlending;
+            if (hex === 0xf8fafc) mat.color.setHex(0x38bdf8);
+            else if (hex === 0xe0f2fe || hex === 0xbae6fd) mat.color.setHex(0x0284c7);
+          } else if (hex === 0xe2e8f0) {
+            mat.color.setHex(0x64748b);
+          }
+        } else if (m.geometry.type === 'PlaneGeometry' && mat.blending === THREE.AdditiveBlending) {
+          mat.blending = THREE.NormalBlending;
+          mat.opacity = Math.min(mat.opacity, 0.34);
+        }
+      }
+      break;
+    }
+  }
+
+  if (typeof App.updateCameraAndHUD === 'function' && !App.updateCameraAndHUD.__apexFix32Wrapped) {
+    const origUpdateCam = App.updateCameraAndHUD;
+    const wrappedUpdateCam = function (alpha, frameDt) {
+      const res = origUpdateCam.apply(this, arguments);
+
+      if (this.mode === 'race' && !this.paused && !this.raceFinished && protectedArches.length && isLepmActive()) {
+        for (let i = 0; i < protectedArches.length; i++) {
+          if (!protectedArches[i].visible) protectedArches[i].visible = true;
+        }
+      } else if (this.mode === 'garage' && studioFxWatchTimer > 0) {
+        const dt = Math.min(0.05, Math.max(0.0001, frameDt || 0.016));
+        studioFxWatchTimer = Math.max(0, studioFxWatchTimer - dt);
+        if (getEffectiveRoom() === 'studio') {
+          adjustStudioFxParticles();
+        }
+      }
+      return res;
+    };
+    wrappedUpdateCam.__apexFix32Wrapped = true;
+    App.updateCameraAndHUD = wrappedUpdateCam;
+  }
+
+  // -------------------------------------------------------------------------
+  // 8. KEEP SANITIZATION & ANISOTROPY SYNCED ACROSS SETTINGS / IMPORTS / RACES
+  // -------------------------------------------------------------------------
+  ['syncSettingsUI', 'finishRace', 'renderCareer', 'renderAchievements', 'renderGarage'].forEach(fnName => {
+    if (typeof App[fnName] === 'function' && !App[fnName].__apexFix32SanWrap) {
+      const orig = App[fnName];
+      const wrapped = function () {
+        sanitizeProgressArrays(fnName === 'syncSettingsUI' || fnName === 'finishRace');
+        return orig.apply(this, arguments);
+      };
+      wrapped.__apexFix32SanWrap = true;
+      App[fnName] = wrapped;
+    }
+  });
+
+  document.addEventListener('change', e => {
+    if (!e.target) return;
+    if (e.target.id === 'apex-lepm-toggle' || e.target.id === 'set-graphics') {
+      syncGarageHeadlights();
+      syncActiveSceneAnisotropy();
+    }
+  });
+
+  // Apply non-destructive in-place fixes to the already-booted Garage (no extra rebuild)
+  if (App.mode === 'garage' && App.garageCarMesh) {
+    fixCarbonOnVehicle(App.garageCarMesh, true);
+    syncGarageHeadlights();
+    syncActiveSceneAnisotropy();
+  }
+
+  console.info('[ApexFix32] Audit bugfix patch installed cleanly.');
+})();
     
   })();
   </script>
