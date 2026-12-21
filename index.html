@@ -17149,6 +17149,119 @@
 
   console.info('[ApexSmooth] Continuous road surface, smooth coast-drift & sub-frame interpolation installed.');
 })();
+    /* =========================================================================
+27. BUGFIX: KEYBOARD ENTER/MODIFIER GUARDS & LEPM ANISOTROPY LOCK
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (window.__apexFix27Installed) return;
+  window.__apexFix27Installed = true;
+
+  // 1. Prevent browser modifier combos (Ctrl+R, Ctrl+F, Ctrl+P, Ctrl+M, etc.)
+  //    from firing Section 9's single-key game shortcuts, while keeping browser defaults intact.
+  const BLOCKED_MOD_CODES = new Set([
+    'KeyM', 'KeyF', 'KeyP', 'KeyC', 'KeyV', 'KeyR', 'Enter', 'Escape'
+  ]);
+
+  window.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+      if (BLOCKED_MOD_CODES.has(e.code)) {
+        e.stopPropagation();
+      }
+      return;
+    }
+
+    if (e.repeat || e.code !== 'Enter') return;
+
+    const el = document.activeElement;
+    if (!el || el === document.body) return;
+
+    // A. Active modal overlays: if a button inside the modal is focused (e.g. Cancel,
+    //    Exit to Menu, Replay, 3D Garage, Next Event), let ONLY that button activate.
+    const activeOverlay = document.querySelector('.overlay-backdrop.active');
+    if (activeOverlay) {
+      if (activeOverlay.contains(el) && el.matches('button, [role="button"]')) {
+        e.stopPropagation();
+      }
+      return;
+    }
+
+    // B. Main Menu cards: activate the card and stop Enter from bubbling into #screen-setup
+    if (el.classList.contains('menu-card')) {
+      e.preventDefault();
+      e.stopPropagation();
+      el.click();
+      return;
+    }
+
+    // C. Setup screen: stop Enter on focused circuit cards, buttons (← Menu / START RACE),
+    //    or <select> dropdowns from double-firing Section 9's #btn-start-event shortcut.
+    const setupScreen = document.getElementById('screen-setup');
+    if (setupScreen && setupScreen.classList.contains('active') && setupScreen.contains(el)) {
+      if (el.matches('#setup-circuits-grid .item-card:not(.locked)')) {
+        e.preventDefault();
+        e.stopPropagation();
+        el.click();
+      } else if (el.matches('button, select, input')) {
+        e.stopPropagation();
+      }
+    }
+  }, true);
+
+  // 2. Re-enforce Low-End Performance Mode's texture anisotropy cap after Section 21's
+  //    #set-graphics change listener runs.
+  const gfxSelect = document.getElementById('set-graphics');
+  if (gfxSelect && !gfxSelect.__apexFix27Bound) {
+    gfxSelect.__apexFix27Bound = true;
+    gfxSelect.addEventListener('change', () => {
+      if (!document.body.classList.contains('apex-lepm-active')) return;
+
+      const capTex = (tex, limit) => {
+        if (tex && tex.isTexture && tex.anisotropy > limit) {
+          tex.anisotropy = limit;
+          tex.needsUpdate = true;
+        }
+      };
+
+      const visited = new WeakSet();
+      const walk = (node, limit) => {
+        if (!node || typeof node !== 'object' || visited.has(node)) return;
+        visited.add(node);
+        if (node.isTexture) { capTex(node, limit); return; }
+        const keys = Object.keys(node);
+        for (let i = 0; i < keys.length; i++) {
+          const val = node[keys[i]];
+          if (val && typeof val === 'object' && !(val instanceof HTMLElement)) {
+            walk(val, limit);
+          }
+        }
+      };
+
+      if (typeof SharedAssets !== 'undefined' && SharedAssets.tex) {
+        walk(SharedAssets.tex, 1);
+      }
+      if (window.__ApexMatSys && window.__ApexMatSys.cache) {
+        walk(window.__ApexMatSys.cache, 2);
+      }
+      if (typeof scene !== 'undefined' && scene) {
+        scene.traverse(obj => {
+          if (!obj.isMesh || !obj.material) return;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (let i = 0; i < mats.length; i++) {
+            const m = mats[i];
+            if (!m) continue;
+            capTex(m.map, 2);
+            capTex(m.emissiveMap, 1);
+          }
+        });
+      }
+    });
+  }
+
+  console.info('[ApexFix27] Keyboard focus/modifier guards & LEPM anisotropy lock applied.');
+})();
     
   })();
   </script>
