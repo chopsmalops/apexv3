@@ -16456,7 +16456,7 @@
   if (typeof App.init === 'function' && !App.init.__apexLepmWrapped) {
     const origInit = App.init;
     const wrappedInit = function () {
-      const res = lepmWithLowQuality(origInit, this, arguments);
+      const res = origInit.apply(this, arguments);
       return lepmAfter(res, () => {
         lepmInjectSettingsToggle();
         if (LEPM.enabled) {
