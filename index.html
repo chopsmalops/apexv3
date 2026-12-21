@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <title>APEX RUSH — Find Your Line. Own The Road.</title>
+  <title>APEX RUSH: Find Your Line. Own The Road.</title>
   <style>
     :root {
       --bg-dark: #090b10;
@@ -17261,6 +17261,3691 @@
   }
 
   console.info('[ApexFix27] Keyboard focus/modifier guards & LEPM anisotropy lock applied.');
+})();
+    /* =========================================================================
+29. ENDGAME COSMETICS — PART 1/3: STORE, PRESTIGE GATES & EXOTIC FINISHES
+    - Shared SAVE.cosmetics store (auto-works with JSON Export/Import & Reset)
+    - Prestige unlock engine: 15/15 Career Levels & All Achievements (9/9)
+    - Extensible Garage Customise sub-tab framework (ready for FX & Showrooms)
+    - Live 3D "Try Before You Buy" preview with automatic clean revert
+    - 4 Exotic Finishes: Stealth Matte, Brushed Chrome, Tinted Exposed Carbon,
+      and 3-Tone Fresnel Chameleon Pearl (LEPM & r128 compatible)
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (typeof THREE === 'undefined' || typeof App === 'undefined' || typeof VehicleFactory === 'undefined' || typeof SAVE === 'undefined') {
+    console.warn('[ApexCosmetics P1] Paste right before the final closing })(); of the main <script>.');
+    return;
+  }
+  if (window.__apexCosmeticsPart1Installed) return;
+  window.__apexCosmeticsPart1Installed = true;
+
+  // -------------------------------------------------------------------------
+  // 1. CATALOG & SHARED STORE (PERSISTED INSIDE SAVE.cosmetics & SAVE.custom)
+  // -------------------------------------------------------------------------
+  const PAINT_FINISHES = [
+    {
+      id: 'gloss',
+      name: 'Gloss Metallic',
+      price: 0,
+      req: null,
+      desc: 'Factory clearcoated metallic flake finish.',
+      swatchCss: 'linear-gradient(135deg, #ffffff 0%, #38bdf8 45%, #0f172a 100%)'
+    },
+    {
+      id: 'matte',
+      name: 'Stealth Matte',
+      price: 5000,
+      req: null,
+      desc: 'Low-sheen satin wrap that smooths body reflections.',
+      swatchCss: 'linear-gradient(135deg, #475569 0%, #1e293b 100%)'
+    },
+    {
+      id: 'chrome',
+      name: 'Brushed Chrome',
+      price: 9000,
+      req: null,
+      desc: 'Mirror-brushed liquid metal tinted by your primary colour.',
+      swatchCss: 'linear-gradient(135deg, #f8fafc 0%, #94a3b8 38%, #e2e8f0 65%, #334155 100%)'
+    },
+    {
+      id: 'carbon',
+      name: 'Exposed Carbon',
+      price: 12000,
+      req: null,
+      desc: 'Clearcoated 2x2 twill carbon fibre tinted by primary paint.',
+      swatchCss: 'repeating-linear-gradient(45deg, #27303f 0 3px, #0f131a 3px 6px)'
+    },
+    {
+      id: 'chameleon',
+      name: 'Chameleon Pearl',
+      price: 15000,
+      req: 'career_all',
+      desc: '3-tone Fresnel flip shifting between Primary & Accent angles.',
+      swatchCss: 'linear-gradient(135deg, #00e5ff 0%, #a855f7 50%, #f43f5e 100%)'
+    }
+  ];
+
+  function ensureSave() {
+    if (!SAVE.cosmetics || typeof SAVE.cosmetics !== 'object') {
+      SAVE.cosmetics = {};
+    }
+    const c = SAVE.cosmetics;
+    if (!Array.isArray(c.finishes) || !c.finishes.length) c.finishes = ['gloss'];
+    if (!c.finishes.includes('gloss')) c.finishes.unshift('gloss');
+    if (!Array.isArray(c.nitroFx) || !c.nitroFx.length) c.nitroFx = ['default'];
+    if (!c.nitroFx.includes('default')) c.nitroFx.unshift('default');
+    if (!Array.isArray(c.smokeFx) || !c.smokeFx.length) c.smokeFx = ['default'];
+    if (!c.smokeFx.includes('default')) c.smokeFx.unshift('default');
+    if (!Array.isArray(c.showrooms) || !c.showrooms.length) c.showrooms = ['default'];
+    if (!c.showrooms.includes('default')) c.showrooms.unshift('default');
+    if (typeof c.activeShowroom !== 'string' || !c.showrooms.includes(c.activeShowroom)) {
+      c.activeShowroom = 'default';
+    }
+    return c;
+  }
+
+  function getCareerProgress() {
+    let total = 0;
+    if (typeof CAREER_TIERS !== 'undefined' && Array.isArray(CAREER_TIERS)) {
+      for (let i = 0; i < CAREER_TIERS.length; i++) {
+        total += Array.isArray(CAREER_TIERS[i].events) ? CAREER_TIERS[i].events.length : 0;
+      }
+    }
+    if (total <= 0) total = 15;
+    const done = Array.isArray(SAVE.completedEvents) ? SAVE.completedEvents.length : 0;
+    return { done, total };
+  }
+
+  function getAchievementProgress() {
+    const total = (typeof ACHIEVEMENTS !== 'undefined' && Array.isArray(ACHIEVEMENTS) && ACHIEVEMENTS.length)
+      ? ACHIEVEMENTS.length
+      : 9;
+    const done = Array.isArray(SAVE.achievements) ? SAVE.achievements.length : 0;
+    return { done, total };
+  }
+
+  function checkRequirement(req) {
+    if (!req) return { met: true, shortLabel: '', detail: '' };
+    if (req === 'career_all') {
+      const p = getCareerProgress();
+      return {
+        met: p.done >= p.total,
+        shortLabel: `${p.done}/${p.total} LVL`,
+        detail: `Complete all Career levels (${p.done}/${p.total})`
+      };
+    }
+    if (req === 'ach_all') {
+      const p = getAchievementProgress();
+      return {
+        met: p.done >= p.total,
+        shortLabel: `${p.done}/${p.total} AWD`,
+        detail: `Unlock all Achievements (${p.done}/${p.total})`
+      };
+    }
+    return { met: true, shortLabel: '', detail: '' };
+  }
+
+  function getOwnedFinishForCar(carId) {
+    const store = ensureSave();
+    const cust = SAVE.custom && SAVE.custom[carId];
+    const f = cust && cust.paintFinish;
+    return (typeof f === 'string' && store.finishes.includes(f)) ? f : 'gloss';
+  }
+
+  // -------------------------------------------------------------------------
+  // 2. SHARED HIGH-CONTRAST TINTABLE CARBON TEXTURE (ZERO VRAM LEAKS)
+  // -------------------------------------------------------------------------
+  function buildTintableCarbonTex() {
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(size, size);
+    const d = img.data;
+    const cell = 16;
+
+    for (let y = 0; y < size; y++) {
+      const cy = Math.floor(y / cell);
+      const fy = (y % cell) / cell;
+      for (let x = 0; x < size; x++) {
+        const cx = Math.floor(x / cell);
+        const fx = (x % cell) / cell;
+        const warpOnTop = ((cx + cy) & 3) < 2;
+        const across = warpOnTop ? fx : fy;
+        const along = warpOnTop ? fy : fx;
+        const crown = Math.sin(across * Math.PI);
+        const dip = 0.82 + 0.18 * Math.sin(along * Math.PI);
+        const seam = Math.min(fx, 1 - fx, fy, 1 - fy) < 0.08 ? 0.45 : 1.0;
+
+        // Higher neutral luminance (65..220) so multiplying by any primary colour stays vivid
+        const lum = Math.round((warpOnTop ? (110 + crown * 110) : (62 + crown * 78)) * dip * seam);
+        const v = lum < 0 ? 0 : (lum > 255 ? 255 : lum);
+        const idx = (y * size + x) * 4;
+        d[idx] = v;
+        d[idx + 1] = v;
+        d[idx + 2] = v;
+        d[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(5, 5);
+    tex.encoding = THREE.sRGBEncoding;
+    tex.anisotropy = 8;
+    return typeof markShared === 'function' ? markShared(tex) : tex;
+  }
+
+  const tintableCarbonTex = buildTintableCarbonTex();
+
+  // -------------------------------------------------------------------------
+  // 3. PHYSICAL FINISH & CHAMELEON FRESNEL SHADER ENGINE
+  // -------------------------------------------------------------------------
+  function computeChameleonPalette(primaryHex, accentHex) {
+    const baseCol = new THREE.Color(primaryHex || '#e63946');
+    const edgeCol = new THREE.Color(accentHex || '#00e5ff');
+
+    // If Primary and Accent are nearly identical, auto-derive a dramatic complementary flip
+    const dist = Math.hypot(baseCol.r - edgeCol.r, baseCol.g - edgeCol.g, baseCol.b - edgeCol.b);
+    const hslA = { h: 0, s: 0, l: 0 };
+    const hslB = { h: 0, s: 0, l: 0 };
+    baseCol.getHSL(hslA);
+    edgeCol.getHSL(hslB);
+
+    if (dist < 0.22 || hslB.s < 0.18) {
+      edgeCol.setHSL((hslA.h + 0.36) % 1, 0.88, 0.52);
+      edgeCol.getHSL(hslB);
+    }
+
+    // Mid-angle pearlescent bridge hue (shortest path around colour wheel)
+    let dh = hslB.h - hslA.h;
+    if (dh > 0.5) dh -= 1;
+    if (dh < -0.5) dh += 1;
+    const midCol = new THREE.Color().setHSL(
+      ((hslA.h + dh * 0.5) % 1 + 1) % 1,
+      Math.max(0.75, (hslA.s + hslB.s) * 0.55),
+      Math.min(0.62, Math.max(0.40, (hslA.l + hslB.l) * 0.54))
+    );
+
+    return { midCol, edgeCol };
+  }
+
+  function attachChameleonShader(mat, primaryHex, accentHex) {
+    const pal = computeChameleonPalette(primaryHex, accentHex);
+    mat.userData.apexChameleonUniforms = {
+      uApexChamMid: { value: pal.midCol },
+      uApexChamEdge: { value: pal.edgeCol }
+    };
+    mat.customProgramCacheKey = () => 'apex_chameleon_pearl_v1';
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uApexChamMid = mat.userData.apexChameleonUniforms.uApexChamMid;
+      shader.uniforms.uApexChamEdge = mat.userData.apexChameleonUniforms.uApexChamEdge;
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform vec3 uApexChamMid;
+          uniform vec3 uApexChamEdge;`
+        )
+        .replace(
+          '#include <lights_physical_fragment>',
+          `float apexNdotV = clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0);
+          float apexFresnel = pow(1.0 - apexNdotV, 1.45);
+          vec3 apexShift = mix(diffuseColor.rgb, uApexChamMid, smoothstep(0.14, 0.56, apexFresnel));
+          diffuseColor.rgb = mix(apexShift, uApexChamEdge, smoothstep(0.44, 0.90, apexFresnel));
+          #include <lights_physical_fragment>`
+        );
+    };
+    mat.needsUpdate = true;
+  }
+
+  function applyPaintFinishToVehicle(root, finishId, cust, isGarage) {
+    if (!root || !root.userData || !root.userData.paintMat) return;
+    const mat = root.userData.paintMat;
+    if (!mat.isMeshStandardMaterial) return;
+
+    const lepmActive = document.body.classList.contains('apex-lepm-active');
+    const vCache = window.__ApexMatSys && window.__ApexMatSys.cache && window.__ApexMatSys.cache.vehicle;
+    const envBoost = isGarage ? 1.15 : 1.0;
+    const hasClearcoat = 'clearcoat' in mat;
+    const primaryHex = (cust && cust.primary) || '#e63946';
+    const accentHex = (cust && cust.accent) || '#00e5ff';
+
+    root.userData.apexFinishId = finishId;
+    root.userData.apexFinishCust = { primary: primaryHex, accent: accentHex };
+
+    if (finishId === 'gloss') return;
+
+    if (finishId === 'matte') {
+      mat.color.set(primaryHex);
+      mat.metalness = lepmActive ? 0.08 : 0.22;
+      mat.roughness = lepmActive ? 0.78 : 0.62;
+      if (hasClearcoat) {
+        mat.clearcoat = 0.06;
+        mat.clearcoatRoughness = 0.68;
+      }
+      if (!lepmActive && vCache && vCache.paintFlakeNormal) {
+        mat.normalMap = vCache.paintFlakeNormal;
+        mat.normalScale = new THREE.Vector2(0.14, 0.14);
+      } else {
+        mat.normalMap = null;
+      }
+      mat.envMapIntensity = lepmActive ? 0.0 : (0.72 * envBoost);
+      mat.needsUpdate = true;
+      return;
+    }
+
+    if (finishId === 'chrome') {
+      // Lift dark colours slightly toward bright metallic silver so chrome never crushes black
+      const c = new THREE.Color(primaryHex);
+      const hsl = { h: 0, s: 0, l: 0 };
+      c.getHSL(hsl);
+      const minL = (lepmActive && !isGarage) ? 0.72 : 0.46;
+      c.setHSL(hsl.h, Math.min(hsl.s, 0.58), Math.max(minL, hsl.l * 0.75 + 0.25));
+      mat.color.copy(c);
+
+      if (lepmActive && !isGarage) {
+        // Without PMREM in LEPM races, keep bright specular sheen instead of dark metalness
+        mat.metalness = 0.26;
+        mat.roughness = 0.20;
+        mat.normalMap = null;
+        mat.roughnessMap = null;
+        mat.envMapIntensity = 0.0;
+      } else {
+        mat.metalness = 0.96;
+        mat.roughness = 0.12;
+        if (hasClearcoat) {
+          mat.clearcoat = 1.0;
+          mat.clearcoatRoughness = 0.04;
+        }
+        if (!lepmActive && vCache && vCache.metalSet) {
+          mat.normalMap = vCache.metalSet.normalTex;
+          mat.normalScale = new THREE.Vector2(0.14, 0.14);
+          mat.roughnessMap = vCache.metalSet.roughTex;
+          mat.roughness = 0.42;
+        }
+        mat.envMapIntensity = 2.0 * envBoost;
+      }
+      mat.needsUpdate = true;
+      return;
+    }
+
+    if (finishId === 'carbon') {
+      // Tinted exposed 2x2 twill carbon: lift colour slightly so dark paints still reveal weave
+      const c = new THREE.Color(primaryHex);
+      const hsl = { h: 0, s: 0, l: 0 };
+      c.getHSL(hsl);
+      c.setHSL(hsl.h, hsl.s, Math.max(0.36, Math.min(0.82, hsl.l * 0.75 + 0.24)));
+      mat.color.copy(c);
+      mat.map = tintableCarbonTex;
+
+      if (lepmActive) {
+        mat.normalMap = null;
+        mat.roughnessMap = null;
+        mat.metalness = isGarage ? 0.32 : 0.22;
+        mat.roughness = 0.34;
+        mat.envMapIntensity = isGarage ? 1.15 : 0.0;
+      } else {
+        mat.metalness = 0.34;
+        mat.roughness = 0.84;
+        if (hasClearcoat) {
+          mat.clearcoat = 1.0;
+          mat.clearcoatRoughness = 0.06;
+        }
+        if (vCache && vCache.carbonSet) {
+          mat.normalMap = vCache.carbonSet.normalTex;
+          mat.normalScale = new THREE.Vector2(0.62, 0.62);
+          mat.roughnessMap = vCache.carbonSet.roughTex;
+        }
+        mat.envMapIntensity = 1.52 * envBoost;
+      }
+      mat.needsUpdate = true;
+      return;
+    }
+
+    if (finishId === 'chameleon') {
+      mat.color.set(primaryHex);
+      if (lepmActive && !isGarage) {
+        mat.metalness = 0.22;
+        mat.roughness = 0.28;
+        mat.normalMap = null;
+        mat.envMapIntensity = 0.0;
+      } else {
+        mat.metalness = 0.78;
+        mat.roughness = 0.18;
+        if (hasClearcoat) {
+          mat.clearcoat = 1.0;
+          mat.clearcoatRoughness = 0.04;
+        }
+        if (!lepmActive && vCache && vCache.paintFlakeNormal) {
+          mat.normalMap = vCache.paintFlakeNormal;
+          mat.normalScale = new THREE.Vector2(0.08, 0.08);
+        }
+        mat.envMapIntensity = 1.78 * envBoost;
+      }
+      attachChameleonShader(mat, primaryHex, accentHex);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. SHARED COSMETICS API & SUB-TAB REGISTRY (FOR PARTS 2 & 3)
+  // -------------------------------------------------------------------------
+  const COS = {
+    activeSubTab: 'paint',
+    lastGarageCarId: null,
+    preview: {
+      paintFinish: null,
+      nitroFx: null,
+      smokeFx: null,
+      showroom: null
+    },
+    tabs: [],
+    onClearPreviewHooks: [],
+
+    ensureSave,
+    checkRequirement,
+    getCareerProgress,
+    getAchievementProgress,
+    getOwnedFinishForCar,
+    applyPaintFinishToVehicle,
+
+    clearPreviews(reloadGarage = false) {
+      const hadCarPrev = !!(this.preview.paintFinish || this.preview.nitroFx || this.preview.smokeFx);
+      const hadRoomPrev = !!this.preview.showroom;
+      this.preview.paintFinish = null;
+      this.preview.nitroFx = null;
+      this.preview.smokeFx = null;
+      this.preview.showroom = null;
+
+      for (let i = 0; i < this.onClearPreviewHooks.length; i++) {
+        try { this.onClearPreviewHooks[i](hadCarPrev, hadRoomPrev); } catch (_) {}
+      }
+
+      if (reloadGarage && App.mode === 'garage') {
+        if (hadRoomPrev) {
+          App.buildGarageScene();
+        } else if (hadCarPrev) {
+          App.loadGarageVehicle(App.garageSelectedCar || SAVE.selectedCar);
+        }
+      }
+    },
+
+    registerTab(tabDef) {
+      const idx = this.tabs.findIndex(t => t.id === tabDef.id);
+      if (idx >= 0) this.tabs[idx] = tabDef;
+      else this.tabs.push(tabDef);
+      this.tabs.sort((a, b) => (a.order || 0) - (b.order || 0));
+    },
+
+    renderSubTabsAndActive() {
+      const custEl = document.getElementById('garage-tab-custom');
+      if (!custEl) return;
+
+      const carId = App.garageSelectedCar;
+      const car = (typeof VEHICLES !== 'undefined' && VEHICLES.find(v => v.id === carId)) || (typeof VEHICLES !== 'undefined' && VEHICLES[0]);
+      const owned = !!(car && Array.isArray(SAVE.ownedCars) && SAVE.ownedCars.includes(car.id));
+
+      // Capture the original paint & aero markup rendered by core App.renderGarage()
+      const baseNodes = Array.from(custEl.childNodes);
+      custEl.innerHTML = '';
+
+      if (!this.tabs.some(t => t.id === this.activeSubTab)) {
+        this.activeSubTab = this.tabs[0] ? this.tabs[0].id : 'paint';
+      }
+
+      // Render sub-tab pill bar once 2+ sub-tabs are registered (Phases 2 & 3)
+      if (this.tabs.length > 1) {
+        const bar = document.createElement('div');
+        bar.className = 'cos-subtabs';
+        this.tabs.forEach(tab => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `cos-subtab ${tab.id === this.activeSubTab ? 'active' : ''}`;
+          btn.textContent = tab.label;
+          btn.onclick = () => {
+            if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+            if (this.activeSubTab !== tab.id) {
+              this.activeSubTab = tab.id;
+              this.clearPreviews(true);
+              App.renderGarage();
+            }
+          };
+          bar.appendChild(btn);
+        });
+        custEl.appendChild(bar);
+      }
+
+      const content = document.createElement('div');
+      content.className = 'cos-tab-body';
+      custEl.appendChild(content);
+
+      const activeTab = this.tabs.find(t => t.id === this.activeSubTab);
+      if (activeTab && typeof activeTab.render === 'function') {
+        activeTab.render(content, car, owned, baseNodes);
+      }
+    }
+  };
+
+  window.__ApexCosmetics = COS;
+
+  // -------------------------------------------------------------------------
+  // 5. STYLES
+  // -------------------------------------------------------------------------
+  if (!document.getElementById('apex-cosmetics-style')) {
+    const style = document.createElement('style');
+    style.id = 'apex-cosmetics-style';
+    style.textContent = `
+      .cos-subtabs {
+        display: flex;
+        gap: 4px;
+        background: rgba(0, 0, 0, 0.32);
+        padding: 3px;
+        border-radius: 9px;
+        margin-bottom: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .cos-subtab {
+        flex: 1;
+        padding: 5px 4px;
+        border: none;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--text-dim);
+        font-weight: 800;
+        font-size: 10px;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        cursor: pointer;
+        transition: background 0.15s ease, color 0.15s ease;
+      }
+      .cos-subtab:hover { color: #fff; background: rgba(255, 255, 255, 0.08); }
+      .cos-subtab.active { background: rgba(0, 229, 255, 0.22); color: var(--cyan); }
+      .cos-subtab:focus-visible,
+      .cos-chip:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+      .cos-section-hdr {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--cyan);
+        margin-top: 9px;
+        margin-bottom: 5px;
+      }
+      .cos-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+      }
+      .cos-chip {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 8px;
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        cursor: pointer;
+        text-align: left;
+        transition: border-color 0.14s ease, background 0.14s ease, transform 0.08s ease;
+      }
+      .cos-chip:hover { border-color: rgba(0, 229, 255, 0.55); background: rgba(255, 255, 255, 0.09); }
+      .cos-chip:active { transform: scale(0.97); }
+      .cos-chip.equipped { border-color: var(--cyan); background: rgba(0, 229, 255, 0.15); }
+      .cos-chip.previewing { border-color: var(--amber); background: rgba(255, 183, 3, 0.14); }
+      .cos-chip.prestige-locked { opacity: 0.72; }
+
+      .cos-orb {
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        flex-shrink: 0;
+        border: 1.5px solid rgba(255, 255, 255, 0.4);
+      }
+      .cos-chip-meta { min-width: 0; flex: 1; }
+      .cos-chip-name {
+        font-size: 11px;
+        font-weight: 800;
+        color: var(--text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .cos-chip-sub {
+        font-size: 9px;
+        font-weight: 800;
+        color: var(--text-dim);
+        letter-spacing: 0.03em;
+      }
+      .cos-chip.equipped .cos-chip-sub { color: var(--cyan); }
+      .cos-chip.previewing .cos-chip-sub { color: var(--amber); }
+
+      .cos-buy-box {
+        margin-top: 8px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        background: rgba(255, 183, 3, 0.1);
+        border: 1px solid rgba(255, 183, 3, 0.42);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .cos-buy-box.locked-box {
+        background: rgba(230, 57, 70, 0.1);
+        border-color: rgba(230, 57, 70, 0.45);
+      }
+      .cos-buy-title {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 11px;
+        font-weight: 900;
+        color: var(--amber);
+      }
+      .cos-buy-box.locked-box .cos-buy-title { color: #fda4af; }
+      .cos-buy-desc { font-size: 10px; color: var(--text-dim); line-height: 1.35; }
+      .cos-buy-actions { display: flex; gap: 6px; }
+    `;
+    document.head?.appendChild(style);
+  }
+
+  // -------------------------------------------------------------------------
+  // 6. REGISTER "PAINT & AERO" SUB-TAB WITH EXOTIC FINISHES + TRY-BEFORE-BUY
+  // -------------------------------------------------------------------------
+  COS.registerTab({
+    id: 'paint',
+    label: 'Paint & Aero',
+    order: 1,
+    render(container, car, owned, baseNodes) {
+      baseNodes.forEach(n => container.appendChild(n));
+      if (!owned || !car) return;
+
+      const store = ensureSave();
+      const equippedId = getOwnedFinishForCar(car.id);
+      const activeViewId = COS.preview.paintFinish || equippedId;
+
+      const hdr = document.createElement('div');
+      hdr.className = 'cos-section-hdr';
+      hdr.innerHTML = '<span>Exotic Paint Finish</span><span style="font-size:9px;color:var(--text-dim);">ALL VEHICLES</span>';
+
+      const grid = document.createElement('div');
+      grid.className = 'cos-grid';
+
+      PAINT_FINISHES.forEach(fin => {
+        const isOwned = store.finishes.includes(fin.id);
+        const isEquipped = equippedId === fin.id && !COS.preview.paintFinish;
+        const isPreview = COS.preview.paintFinish === fin.id;
+        const reqInfo = checkRequirement(fin.req);
+        const lockedByReq = !isOwned && !reqInfo.met;
+
+        const chip = document.createElement('div');
+        chip.className = 'cos-chip' +
+          (isEquipped ? ' equipped' : '') +
+          (isPreview ? ' previewing' : '') +
+          (lockedByReq ? ' prestige-locked' : '');
+        chip.tabIndex = 0;
+        chip.setAttribute('role', 'button');
+
+        let subTxt = 'OWNED';
+        if (isEquipped) subTxt = 'EQUIPPED';
+        else if (isPreview) subTxt = 'PREVIEWING';
+        else if (lockedByReq) subTxt = `🔒 ${reqInfo.shortLabel}`;
+        else if (!isOwned) subTxt = `${fin.price.toLocaleString()} CR`;
+
+        chip.innerHTML = `
+          <span class="cos-orb" style="background:${fin.swatchCss};"></span>
+          <div class="cos-chip-meta">
+            <div class="cos-chip-name">${fin.name}</div>
+            <div class="cos-chip-sub mono">${subTxt}</div>
+          </div>
+        `;
+
+        const activate = () => {
+          if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+          if (isOwned) {
+            COS.preview.paintFinish = null;
+            SAVE.custom[car.id].paintFinish = fin.id;
+            if (typeof persistSave === 'function') persistSave();
+            App.loadGarageVehicle(car.id);
+            App.renderGarage();
+          } else {
+            COS.preview.paintFinish = fin.id;
+            App.loadGarageVehicle(car.id);
+            App.renderGarage();
+          }
+        };
+
+        chip.onclick = activate;
+        chip.onkeydown = e => {
+          if (e.code === 'Enter' || e.code === 'Space') {
+            e.preventDefault();
+            e.stopPropagation();
+            activate();
+          }
+        };
+
+        grid.appendChild(chip);
+      });
+
+      // Insert Exotic Paint Finish neatly right after Primary Paint swatches
+      const primarySw = container.querySelector('#sw-primary');
+      if (primarySw) {
+        primarySw.insertAdjacentElement('afterend', grid);
+        primarySw.insertAdjacentElement('afterend', hdr);
+      } else {
+        container.append(hdr, grid);
+      }
+
+      // Live "Try Before You Buy" action bar for previewed unowned finishes
+      if (COS.preview.paintFinish) {
+        const fin = PAINT_FINISHES.find(f => f.id === COS.preview.paintFinish);
+        if (fin && !store.finishes.includes(fin.id)) {
+          const reqInfo = checkRequirement(fin.req);
+          const box = document.createElement('div');
+          box.className = 'cos-buy-box' + (!reqInfo.met ? ' locked-box' : '');
+
+          const title = document.createElement('div');
+          title.className = 'cos-buy-title';
+          title.innerHTML = `<span>${reqInfo.met ? 'LIVE PREVIEW' : 'PRESTIGE LOCKED'}: ${fin.name.toUpperCase()}</span><span class="mono">${fin.price.toLocaleString()} CR</span>`;
+
+          const desc = document.createElement('div');
+          desc.className = 'cos-buy-desc';
+          desc.textContent = reqInfo.met
+            ? `${fin.desc} Unlocks permanently for all vehicles.`
+            : `${reqInfo.detail}. Previewing on turntable — unlock Career milestone to purchase.`;
+
+          const actions = document.createElement('div');
+          actions.className = 'cos-buy-actions';
+
+          const buyBtn = document.createElement('button');
+          buyBtn.type = 'button';
+          buyBtn.className = 'btn btn-sm btn-amber';
+          buyBtn.style.flex = '1';
+
+          if (!reqInfo.met) {
+            buyBtn.textContent = `🔒 ${reqInfo.shortLabel}`;
+            buyBtn.disabled = true;
+          } else if (SAVE.credits < fin.price) {
+            buyBtn.textContent = `NEED ${fin.price.toLocaleString()} CR`;
+            buyBtn.disabled = true;
+          } else {
+            buyBtn.textContent = `BUY (${fin.price.toLocaleString()} CR)`;
+            buyBtn.onclick = () => {
+              if (SAVE.credits < fin.price) return;
+              SAVE.credits -= fin.price;
+              store.finishes.push(fin.id);
+              SAVE.custom[car.id].paintFinish = fin.id;
+              COS.preview.paintFinish = null;
+              if (typeof persistSave === 'function') persistSave();
+              if (typeof AudioEngine !== 'undefined') AudioEngine.playTone?.(740, 0.24, 'triangle', 0.2, 980);
+              if (typeof showToast === 'function') showToast(`Unlocked ${fin.name}!`);
+              App.loadGarageVehicle(car.id);
+              App.renderGarage();
+            };
+          }
+
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'btn btn-sm';
+          cancelBtn.textContent = 'Cancel';
+          cancelBtn.onclick = () => {
+            if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+            COS.preview.paintFinish = null;
+            App.loadGarageVehicle(car.id);
+            App.renderGarage();
+          };
+
+          actions.append(buyBtn, cancelBtn);
+          box.append(title, desc, actions);
+          grid.insertAdjacentElement('afterend', box);
+        }
+      }
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // 7. ENGINE HOOKS (VEHICLE BUILD, GARAGE, RACE, LEPM & SAFE REVERT)
+  // -------------------------------------------------------------------------
+  let inGhostBuild = false;
+
+  if (typeof VehicleFactory.buildGhost === 'function' && !VehicleFactory.buildGhost.__apexCosP1Wrapped) {
+    const origGhost = VehicleFactory.buildGhost;
+    const wrappedGhost = function () {
+      inGhostBuild = true;
+      try { return origGhost.apply(this, arguments); }
+      finally { inGhostBuild = false; }
+    };
+    wrappedGhost.__apexCosP1Wrapped = true;
+    VehicleFactory.buildGhost = wrappedGhost;
+  }
+
+  if (typeof VehicleFactory.build === 'function' && !VehicleFactory.build.__apexCosP1Wrapped) {
+    const origBuild = VehicleFactory.build;
+    const wrappedBuild = function (carId, customOverride, options) {
+      const root = origBuild.apply(this, arguments);
+      if (inGhostBuild || customOverride || !root) return root;
+
+      const isGarage = !!(options && options.isGarage);
+      const ownedFinish = getOwnedFinishForCar(carId);
+      const finishId = (isGarage && COS.preview.paintFinish) ? COS.preview.paintFinish : ownedFinish;
+      const cust = (SAVE.custom && SAVE.custom[carId]) || null;
+
+      applyPaintFinishToVehicle(root, finishId, cust, isGarage);
+      return root;
+    };
+    wrappedBuild.__apexCosP1Wrapped = true;
+    VehicleFactory.build = wrappedBuild;
+  }
+
+  // Clear preview if user switches to a different car in Garage
+  if (typeof App.loadGarageVehicle === 'function' && !App.loadGarageVehicle.__apexCosP1Wrapped) {
+    const origLoadCar = App.loadGarageVehicle;
+    const wrappedLoadCar = function (carId) {
+      if (COS.lastGarageCarId && COS.lastGarageCarId !== carId) {
+        COS.preview.paintFinish = null;
+        COS.preview.nitroFx = null;
+        COS.preview.smokeFx = null;
+      }
+      COS.lastGarageCarId = carId;
+      const res = origLoadCar.apply(this, arguments);
+      // Re-apply finish after Section 25 LEPM garage pass so Matte/Carbon/Chameleon stay accurate
+      if (this.garageCarMesh && this.garageCarMesh.userData && this.garageCarMesh.userData.apexFinishId) {
+        applyPaintFinishToVehicle(
+          this.garageCarMesh,
+          this.garageCarMesh.userData.apexFinishId,
+          this.garageCarMesh.userData.apexFinishCust,
+          true
+        );
+      }
+      return res;
+    };
+    wrappedLoadCar.__apexCosP1Wrapped = true;
+    App.loadGarageVehicle = wrappedLoadCar;
+  }
+
+  // Re-apply player finish after LEPM race scene optimisation (keeps Carbon/Chameleon/Matte/Chrome clean on GT 730)
+  if (typeof App.startRace === 'function' && !App.startRace.__apexCosP1Wrapped) {
+    const origStartRace = App.startRace;
+    const wrappedStartRace = function () {
+      COS.clearPreviews(false);
+      const res = origStartRace.apply(this, arguments);
+      const finishSync = () => {
+        if (this.player && this.player.mesh && this.player.mesh.userData && this.player.mesh.userData.apexFinishId) {
+          applyPaintFinishToVehicle(
+            this.player.mesh,
+            this.player.mesh.userData.apexFinishId,
+            this.player.mesh.userData.apexFinishCust,
+            false
+          );
+        }
+      };
+      if (res && typeof res.then === 'function') return res.then(v => { finishSync(); return v; });
+      finishSync();
+      return res;
+    };
+    wrappedStartRace.__apexCosP1Wrapped = true;
+    App.startRace = wrappedStartRace;
+  }
+
+  if (typeof App.renderGarage === 'function' && !App.renderGarage.__apexCosP1Wrapped) {
+    const origRenderGarage = App.renderGarage;
+    const wrappedRenderGarage = function () {
+      ensureSave();
+      const res = origRenderGarage.apply(this, arguments);
+      COS.renderSubTabsAndActive();
+      return res;
+    };
+    wrappedRenderGarage.__apexCosP1Wrapped = true;
+    App.renderGarage = wrappedRenderGarage;
+  }
+
+  // Revert any unowned preview cleanly when switching Garage main tabs (Specs / Upgrades) or exiting Garage
+  document.querySelectorAll('[data-gtab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.gtab !== 'custom') {
+        COS.clearPreviews(true);
+      }
+    });
+  });
+
+  const garageBackBtn = document.getElementById('btn-garage-back');
+  if (garageBackBtn) {
+    garageBackBtn.addEventListener('click', () => {
+      COS.clearPreviews(false);
+    }, true);
+  }
+
+  if (typeof App.showScreen === 'function' && !App.showScreen.__apexCosP1Wrapped) {
+    const origShowScreen = App.showScreen;
+    const wrappedShowScreen = function (id) {
+      if (id !== 'screen-garage') {
+        COS.clearPreviews(true);
+      }
+      return origShowScreen.apply(this, arguments);
+    };
+    wrappedShowScreen.__apexCosP1Wrapped = true;
+    App.showScreen = wrappedShowScreen;
+  }
+
+  // Apply saved finish immediately if Garage is already booted
+  ensureSave();
+  if (App.mode === 'garage' && App.garageCarMesh) {
+    App.loadGarageVehicle(App.garageSelectedCar || SAVE.selectedCar);
+    if (document.getElementById('screen-garage')?.classList.contains('active')) {
+      App.renderGarage();
+    }
+  }
+
+  console.info('[ApexCosmetics] Part 1/3 (Store, Prestige Gates & Exotic Finishes) installed.');
+})();
+    /* =========================================================================
+30A. ENDGAME COSMETICS — PART 2A/3: DRIFT SMOKE & NITRO FX ENGINE
+     - 6 Multi-Tone Nitro FX & 6 Competition Drift Smoke FX catalogs
+     - Player-only in-race particle interception (AI, rain & dust untouched)
+     - Full visual sync: white-orb asphalt glow pool, #speed-lines & N2O bar
+     - Live 3D Garage turntable FX preview (exact twin/quad exhaust bursts
+       & spinning rear-wheel burnout smoke, zero extra RAF loops, LEPM-safe)
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (
+    typeof THREE === 'undefined' ||
+    typeof App === 'undefined' ||
+    typeof SAVE === 'undefined' ||
+    typeof Racer === 'undefined' ||
+    typeof ParticlePool === 'undefined' ||
+    typeof scene === 'undefined'
+  ) {
+    console.warn('[ApexCosmetics P2A] Paste right before the final closing })(); of the main <script>.');
+    return;
+  }
+
+  const COS = window.__ApexCosmetics;
+  if (!COS) {
+    console.warn('[ApexCosmetics P2A] Section 29 (Part 1) must be pasted above Section 30A.');
+    return;
+  }
+  if (window.__apexCosmeticsPart2AInstalled) return;
+  window.__apexCosmeticsPart2AInstalled = true;
+
+  // -------------------------------------------------------------------------
+  // 1. MULTI-TONE NITRO FX & COMPETITION DRIFT SMOKE CATALOGS
+  // -------------------------------------------------------------------------
+  const NITRO_FX = [
+    {
+      id: 'default',
+      name: 'Cryo Cyan',
+      price: 0,
+      req: null,
+      outerHex: 0x00e5ff,
+      coreHex: 0xe0f2fe,
+      poolHex: 0x00e5ff,
+      rgb: '0, 229, 255',
+      barCss: 'linear-gradient(90deg, #0284c7, #00e5ff)',
+      swatchCss: 'linear-gradient(135deg, #e0f2fe 0%, #00e5ff 55%, #0284c7 100%)',
+      desc: 'Standard factory blue-cyan nitrous afterburner.'
+    },
+    {
+      id: 'crimson',
+      name: 'Crimson Blaze',
+      price: 4500,
+      req: null,
+      outerHex: 0xe63946,
+      coreHex: 0xff9f1c,
+      poolHex: 0xff3b30,
+      rgb: '230, 57, 70',
+      barCss: 'linear-gradient(90deg, #991b1b, #e63946, #ff8a3d)',
+      swatchCss: 'linear-gradient(135deg, #ffbe0b 0%, #e63946 55%, #7f1d1d 100%)',
+      desc: 'Aggressive red-orange titanium exhaust flames & red tarmac glow.'
+    },
+    {
+      id: 'violet',
+      name: 'Hyper Violet',
+      price: 5500,
+      req: null,
+      outerHex: 0xa855f7,
+      coreHex: 0xf5d0fe,
+      poolHex: 0xc084fc,
+      rgb: '168, 85, 247',
+      barCss: 'linear-gradient(90deg, #6b21a8, #a855f7, #e879f9)',
+      swatchCss: 'linear-gradient(135deg, #f5d0fe 0%, #a855f7 55%, #581c87 100%)',
+      desc: 'Ultraviolet plasma trail with electric magenta speed-lines.'
+    },
+    {
+      id: 'gold',
+      name: 'Solar Gold',
+      price: 6000,
+      req: null,
+      outerHex: 0xf59e0b,
+      coreHex: 0xfef08a,
+      poolHex: 0xffb703,
+      rgb: '255, 183, 3',
+      barCss: 'linear-gradient(90deg, #b45309, #ffb703, #fef08a)',
+      swatchCss: 'linear-gradient(135deg, #fef9c3 0%, #ffb703 55%, #b45309 100%)',
+      desc: 'Molten gold combustion plume with white-yellow flash core.'
+    },
+    {
+      id: 'emerald',
+      name: 'Emerald Venom',
+      price: 6500,
+      req: null,
+      outerHex: 0x10b981,
+      coreHex: 0xa7f3d0,
+      poolHex: 0x22c55e,
+      rgb: '16, 185, 129',
+      barCss: 'linear-gradient(90deg, #047857, #10b981, #6ee7b7)',
+      swatchCss: 'linear-gradient(135deg, #d1fae5 0%, #10b981 55%, #065f46 100%)',
+      desc: 'High-octane emerald green exhaust flame & neon green road pool.'
+    },
+    {
+      id: 'whitehot',
+      name: 'White-Hot Plasma',
+      price: 8000,
+      req: null,
+      outerHex: 0xf8fafc,
+      coreHex: 0xbae6fd,
+      poolHex: 0xe0f2fe,
+      rgb: '240, 249, 255',
+      barCss: 'linear-gradient(90deg, #94a3b8, #e0f2fe, #ffffff)',
+      swatchCss: 'linear-gradient(135deg, #ffffff 0%, #e0f2fe 60%, #64748b 100%)',
+      desc: 'Pure incandescent white plasma jets with ice-blue halo.'
+    }
+  ];
+
+  const SMOKE_FX = [
+    {
+      id: 'default',
+      name: 'Stock Tyre',
+      price: 0,
+      req: null,
+      tintHex: 0xe2e8f0,
+      mistMix: 0.0,
+      swatchCss: 'linear-gradient(135deg, #ffffff 0%, #cbd5e1 100%)',
+      desc: 'Classic competition light-grey rubber drift smoke.'
+    },
+    {
+      id: 'crimson',
+      name: 'Crimson Mist',
+      price: 4000,
+      req: null,
+      tintHex: 0xf43f5e,
+      mistMix: 0.36,
+      swatchCss: 'linear-gradient(135deg, #fecdd3 0%, #e63946 70%, #881337 100%)',
+      desc: 'Red-pigmented competition drift compound smoke.'
+    },
+    {
+      id: 'cyan',
+      name: 'Cyber Cyan',
+      price: 4500,
+      req: null,
+      tintHex: 0x06b6d4,
+      mistMix: 0.34,
+      swatchCss: 'linear-gradient(135deg, #cffafe 0%, #00e5ff 70%, #0e7490 100%)',
+      desc: 'Cool electric-blue mist trails on long drift arcs.'
+    },
+    {
+      id: 'violet',
+      name: 'Violet Haze',
+      price: 5000,
+      req: null,
+      tintHex: 0xa855f7,
+      mistMix: 0.36,
+      swatchCss: 'linear-gradient(135deg, #f3e8ff 0%, #a855f7 70%, #581c87 100%)',
+      desc: 'Vibrant purple tyre plumes that stand out in Nightfall.'
+    },
+    {
+      id: 'gold',
+      name: 'Gold Rush',
+      price: 5500,
+      req: null,
+      tintHex: 0xf59e0b,
+      mistMix: 0.34,
+      swatchCss: 'linear-gradient(135deg, #fef3c7 0%, #ffb703 70%, #b45309 100%)',
+      desc: 'Warm golden-amber drift clouds for maximum showmanship.'
+    },
+    {
+      id: 'obsidian',
+      name: 'Midnight Carbon',
+      price: 6500,
+      req: null,
+      tintHex: 0x262c3a,
+      mistMix: 0.14,
+      swatchCss: 'linear-gradient(135deg, #64748b 0%, #1e293b 65%, #090b10 100%)',
+      desc: 'Dense dark charcoal burnout smoke for stealth builds.'
+    }
+  ];
+
+  // -------------------------------------------------------------------------
+  // 2. STORE HELPERS & ZERO-ALLOCATION COLOUR MIXING
+  // -------------------------------------------------------------------------
+  const _colScratchA = new THREE.Color();
+  const _colScratchB = new THREE.Color();
+  const _colMistWhite = new THREE.Color(0xf1f5f9);
+  const _posScratch = new THREE.Vector3();
+
+  function getNitroDef(id) {
+    return NITRO_FX.find(f => f.id === id) || NITRO_FX[0];
+  }
+
+  function getSmokeDef(id) {
+    return SMOKE_FX.find(f => f.id === id) || SMOKE_FX[0];
+  }
+
+  function getOwnedNitroFx(carId) {
+    const store = COS.ensureSave();
+    const cust = SAVE.custom && SAVE.custom[carId];
+    const id = cust && cust.nitroFx;
+    return (typeof id === 'string' && store.nitroFx.includes(id)) ? id : 'default';
+  }
+
+  function getOwnedSmokeFx(carId) {
+    const store = COS.ensureSave();
+    const cust = SAVE.custom && SAVE.custom[carId];
+    const id = cust && cust.smokeFx;
+    return (typeof id === 'string' && store.smokeFx.includes(id)) ? id : 'default';
+  }
+
+  // Blends target pigment with soft white mist + subtle luminance jitter so smoke looks realistic
+  function sampleSmokeHex(smokeDef) {
+    if (!smokeDef || smokeDef.id === 'default') return 0xe2e8f0;
+    _colScratchA.setHex(smokeDef.tintHex);
+    if (smokeDef.mistMix > 0) {
+      _colScratchA.lerp(_colMistWhite, smokeDef.mistMix + (Math.random() - 0.5) * 0.08);
+    }
+    const lumShift = (Math.random() - 0.5) * 0.07;
+    _colScratchA.offsetHSL(0, 0, lumShift);
+    return _colScratchA.getHex();
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. SHARED WHITE SOFT-ORB TEXTURE (FIXES CYAN MULTIPLICATION ON NITRO POOL)
+  // -------------------------------------------------------------------------
+  function createSharedWhiteOrbTex() {
+    if (typeof ProceduralTextures !== 'undefined' && typeof ProceduralTextures.createSoftOrb === 'function') {
+      return ProceduralTextures.createSoftOrb(255, 255, 255);
+    }
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d');
+    const gr = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    gr.addColorStop(0, 'rgba(255,255,255,1)');
+    gr.addColorStop(0.45, 'rgba(255,255,255,0.46)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gr;
+    ctx.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(c);
+    tex.encoding = THREE.sRGBEncoding;
+    return typeof markShared === 'function' ? markShared(tex) : tex;
+  }
+
+  const sharedWhiteOrbTex = createSharedWhiteOrbTex();
+
+  // -------------------------------------------------------------------------
+  // 4. IN-RACE VISUAL SYNC (ASPHALT NITRO POOL, #speed-lines & HUD N2O BAR)
+  // -------------------------------------------------------------------------
+  function resetRaceNitroHud() {
+    const speedLinesEl = document.getElementById('speed-lines');
+    if (speedLinesEl) speedLinesEl.style.background = '';
+    const nitroFillEl = document.getElementById('hud-nitro-fill');
+    if (nitroFillEl) nitroFillEl.style.background = '';
+  }
+
+  function applyRaceNitroVisuals() {
+    if (App.mode !== 'race' || !App.player) {
+      resetRaceNitroHud();
+      return;
+    }
+
+    const nitroDef = getNitroDef(getOwnedNitroFx(App.player.carId || SAVE.selectedCar));
+    const speedLinesEl = document.getElementById('speed-lines');
+    const nitroFillEl = document.getElementById('hud-nitro-fill');
+    const lepmOn = document.body.classList.contains('apex-lepm-active');
+
+    // 1. Sync #speed-lines radial overlay (LEPM-aware so GT 730 keeps fast single radial gradient)
+    if (speedLinesEl) {
+      if (nitroDef.id === 'default') {
+        speedLinesEl.style.background = '';
+      } else if (lepmOn) {
+        speedLinesEl.style.background =
+          `radial-gradient(circle at center, transparent 52%, rgba(${nitroDef.rgb}, 0.24) 100%)`;
+      } else {
+        speedLinesEl.style.background =
+          `repeating-conic-gradient(from 0deg at 50% 50%, rgba(${nitroDef.rgb}, 0.09) 0deg 2deg, transparent 2deg 14deg), ` +
+          `radial-gradient(circle at center, transparent 42%, rgba(${nitroDef.rgb}, 0.28) 100%)`;
+      }
+    }
+
+    // 2. Sync HUD N2O gauge fill
+    if (nitroFillEl) {
+      nitroFillEl.style.background = nitroDef.id === 'default' ? '' : nitroDef.barCss;
+    }
+
+    // 3. Sync player's glowing asphalt nitro bounce pool (using white orb texture so any hue works!)
+    const ud = App.player.mesh && App.player.mesh.userData;
+    if (ud && ud.nitroPoolMat) {
+      if (nitroDef.id === 'default' && typeof SharedAssets !== 'undefined' && SharedAssets.tex && SharedAssets.tex.nitroGlow) {
+        ud.nitroPoolMat.map = SharedAssets.tex.nitroGlow;
+        ud.nitroPoolMat.color.setHex(0xffffff);
+      } else {
+        ud.nitroPoolMat.map = sharedWhiteOrbTex;
+        ud.nitroPoolMat.color.setHex(nitroDef.poolHex);
+      }
+      ud.nitroPoolMat.needsUpdate = true;
+    }
+  }
+
+  // Re-sync #speed-lines gradient if Low-End Performance Mode is toggled
+  document.addEventListener('change', e => {
+    if (e.target && e.target.id === 'apex-lepm-toggle' && App.mode === 'race') {
+      applyRaceNitroVisuals();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // 5. SCOPED IN-RACE PARTICLE INTERCEPTOR (PLAYER ONLY)
+  // -------------------------------------------------------------------------
+  let inPlayerPhysicsStep = false;
+  let inSecondaryCoreSpawn = false;
+  let activeRaceNitroDef = NITRO_FX[0];
+  let activeRaceSmokeDef = SMOKE_FX[0];
+
+  function refreshActiveRaceFxDefs() {
+    const cid = (App.player && App.player.carId) || SAVE.selectedCar;
+    activeRaceNitroDef = getNitroDef(getOwnedNitroFx(cid));
+    activeRaceSmokeDef = getSmokeDef(getOwnedSmokeFx(cid));
+  }
+
+  if (typeof Racer.prototype.stepPhysics === 'function' && !Racer.prototype.stepPhysics.__apexCosP2AWrapped) {
+    const origStepPhysics = Racer.prototype.stepPhysics;
+    const wrappedStepPhysics = function () {
+      if (!this.isPlayer) {
+        return origStepPhysics.apply(this, arguments);
+      }
+      inPlayerPhysicsStep = true;
+      try {
+        return origStepPhysics.apply(this, arguments);
+      } finally {
+        inPlayerPhysicsStep = false;
+      }
+    };
+    wrappedStepPhysics.__apexCosP2AWrapped = true;
+    Racer.prototype.stepPhysics = wrappedStepPhysics;
+  }
+
+  if (typeof ParticlePool.prototype.spawn === 'function' && !ParticlePool.prototype.spawn.__apexCosP2AWrapped) {
+    const origSpawn = ParticlePool.prototype.spawn;
+    const wrappedSpawn = function (pos, vx, vy, vz, colorHex, maxLife, scale, grow) {
+      if (inSecondaryCoreSpawn || App.mode !== 'race') {
+        return origSpawn.apply(this, arguments);
+      }
+
+      // A. Player Nitro Flames (exact cyan 0x00e5ff inside player stepPhysics)
+      if (inPlayerPhysicsStep && colorHex === 0x00e5ff && activeRaceNitroDef.id !== 'default') {
+        const useCore = !document.body.classList.contains('apex-lepm-active');
+        // Blend outer plume subtly between outerHex and coreHex for lively combustion feel
+        _colScratchA.setHex(activeRaceNitroDef.outerHex);
+        _colScratchB.setHex(activeRaceNitroDef.coreHex);
+        _colScratchA.lerp(_colScratchB, Math.random() * 0.25);
+        const outerCol = _colScratchA.getHex();
+
+        const res = origSpawn.call(this, pos, vx, vy, vz, outerCol, maxLife, scale, grow);
+
+        // Spawn hotter inner core jet when not in Low-End Performance Mode
+        if (useCore && Math.random() < 0.72) {
+          inSecondaryCoreSpawn = true;
+          try {
+            _posScratch.copy(pos);
+            _posScratch.y += 0.02;
+            origSpawn.call(
+              this,
+              _posScratch,
+              vx * 1.18,
+              vy * 0.85,
+              vz * 1.18,
+              activeRaceNitroDef.coreHex,
+              (maxLife || 0.2) * 0.68,
+              (scale || 0.44) * 0.56,
+              (grow || -0.6) * 0.8
+            );
+          } finally {
+            inSecondaryCoreSpawn = false;
+          }
+        }
+        return res;
+      }
+
+      // B. Player Drift Smoke & Launch Wheelspin Smoke (0xe2e8f0 is exclusively player tyre smoke)
+      const isPlayerSmoke = colorHex === 0xe2e8f0 && (inPlayerPhysicsStep || (App.countdown <= 0 && App.raceTime < 0.25));
+      if (isPlayerSmoke && activeRaceSmokeDef.id !== 'default') {
+        const tintedHex = sampleSmokeHex(activeRaceSmokeDef);
+        return origSpawn.call(this, pos, vx, vy, vz, tintedHex, maxLife, scale, grow);
+      }
+
+      return origSpawn.apply(this, arguments);
+    };
+    wrappedSpawn.__apexCosP2AWrapped = true;
+    ParticlePool.prototype.spawn = wrappedSpawn;
+  }
+
+  // -------------------------------------------------------------------------
+  // 6. LIVE 3D GARAGE TURNTABLE FX PREVIEW ENGINE (ZERO EXTRA RAF LOOPS)
+  // -------------------------------------------------------------------------
+  const sharedPreviewSphereGeo = (() => {
+    const g = new THREE.SphereGeometry(0.24, 7, 7);
+    return typeof markShared === 'function' ? markShared(g) : g;
+  })();
+
+  const sharedPreviewGlowGeo = (() => {
+    const g = new THREE.PlaneGeometry(2.3, 3.6);
+    g.rotateX(-Math.PI / 2);
+    return typeof markShared === 'function' ? markShared(g) : g;
+  })();
+
+  const GarageFxEngine = {
+    group: null,
+    pool: [],
+    poolIdx: 0,
+    glowMesh: null,
+    glowMat: null,
+
+    activeKind: null, // 'nitro' | 'smoke' | null
+    activeDef: null,
+    timer: 0,
+    duration: 0,
+    spawnAccum: 0,
+    wheelSpinSpeed: 0,
+    revPhase: 0,
+
+    ensureAttached() {
+      if (App.mode !== 'garage') return false;
+      if (this.group && this.group.parent === scene) return true;
+
+      // Lazily build a clean pooled group (clearScene() disposes non-shared materials automatically)
+      this.group = new THREE.Group();
+      this.pool = [];
+      this.poolIdx = 0;
+
+      const maxCount = document.body.classList.contains('apex-lepm-active') ? 26 : 48;
+      for (let i = 0; i < maxCount; i++) {
+        const mat = new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false
+        });
+        const mesh = new THREE.Mesh(sharedPreviewSphereGeo, mat);
+        mesh.visible = false;
+        this.group.add(mesh);
+        this.pool.push({
+          mesh,
+          life: 0,
+          maxLife: 1,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          grow: 0,
+          baseOpacity: 0.72
+        });
+      }
+
+      this.glowMat = new THREE.MeshBasicMaterial({
+        map: sharedWhiteOrbTex,
+        color: 0x00e5ff,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      this.glowMesh = new THREE.Mesh(sharedPreviewGlowGeo, this.glowMat);
+      this.glowMesh.visible = false;
+      this.group.add(this.glowMesh);
+
+      scene.add(this.group);
+      return true;
+    },
+
+    spawnParticle(x, y, z, vx, vy, vz, hex, maxLife, scale, grow, baseOpacity, additive) {
+      if (!this.pool.length) return;
+      const p = this.pool[this.poolIdx];
+      this.poolIdx = (this.poolIdx + 1) % this.pool.length;
+
+      p.mesh.position.set(x, y, z);
+      p.mesh.scale.setScalar(scale);
+      p.mesh.material.color.setHex(hex);
+      p.mesh.material.blending = additive ? THREE.AdditiveBlending : THREE.NormalBlending;
+      p.mesh.material.opacity = baseOpacity;
+      p.mesh.visible = true;
+      p.vx = vx;
+      p.vy = vy;
+      p.vz = vz;
+      p.life = maxLife;
+      p.maxLife = maxLife;
+      p.grow = grow;
+      p.baseOpacity = baseOpacity;
+    },
+
+    getCarGeometryInfo() {
+      const carId = App.garageSelectedCar || SAVE.selectedCar;
+      const spec = (typeof VEHICLES !== 'undefined' && VEHICLES.find(v => v.id === carId)) || (typeof VEHICLES !== 'undefined' && VEHICLES[0]);
+      const d = (spec && spec.dims) || { w: 1.9, l: 4.5, wheelR: 0.35 };
+      const style = (spec && spec.style) || 'coupe';
+      const baseY = Math.max(0.14, d.wheelR * 0.44);
+      const carY = (App.garageCarMesh && App.garageCarMesh.position) ? App.garageCarMesh.position.y : 0.015;
+      const exOffsets = (style === 'muscle' || style === 'super' || style === 'hyper')
+        ? [-0.46, -0.32, 0.32, 0.46]
+        : [-0.36, 0.36];
+      return {
+        hl: d.l * 0.5,
+        wxR: d.l * 0.31,
+        halfW: d.w * 0.47,
+        exY: carY + baseY + 0.07,
+        carY,
+        exOffsets
+      };
+    },
+
+    triggerNitroPreview(fxId) {
+      if (App.mode !== 'garage' || !App.garageCarMesh) return;
+      if (!this.ensureAttached()) return;
+
+      const def = getNitroDef(fxId);
+      this.activeKind = 'nitro';
+      this.activeDef = def;
+      this.duration = 0.9;
+      this.timer = this.duration;
+      this.spawnAccum = 0.04;
+      this.revPhase = 0;
+
+      if (typeof AudioEngine !== 'undefined') {
+        AudioEngine.resumeIfNeeded?.();
+        AudioEngine.playTone?.(195, 0.32, 'sawtooth', 0.14, 340);
+        AudioEngine.playBackfire?.();
+      }
+    },
+
+    triggerSmokePreview(fxId) {
+      if (App.mode !== 'garage' || !App.garageCarMesh) return;
+      if (!this.ensureAttached()) return;
+
+      const def = getSmokeDef(fxId);
+      this.activeKind = 'smoke';
+      this.activeDef = def;
+      this.duration = 1.15;
+      this.timer = this.duration;
+      this.spawnAccum = 0.04;
+      this.wheelSpinSpeed = 26;
+      this.revPhase = 0;
+
+      if (typeof AudioEngine !== 'undefined') {
+        AudioEngine.resumeIfNeeded?.();
+        AudioEngine.playTone?.(1380, 0.24, 'triangle', 0.07, 1680);
+      }
+    },
+
+    stop() {
+      this.activeKind = null;
+      this.activeDef = null;
+      this.timer = 0;
+      this.wheelSpinSpeed = 0;
+      if (this.glowMesh) this.glowMesh.visible = false;
+      for (let i = 0; i < this.pool.length; i++) {
+        this.pool[i].life = 0;
+        this.pool[i].mesh.visible = false;
+      }
+      if (App.garageCarMesh && App.garageCarMesh.userData && App.garageCarMesh.userData.bodyGroup) {
+        App.garageCarMesh.userData.bodyGroup.rotation.z = 0;
+        App.garageCarMesh.userData.bodyGroup.rotation.x = 0;
+      }
+    },
+
+    update(dt) {
+      if (App.mode !== 'garage' || !this.group || this.group.parent !== scene) return;
+      const safeDt = Math.min(0.05, Math.max(0.0001, dt || 0.016));
+      const lepmOn = document.body.classList.contains('apex-lepm-active');
+      const carMesh = App.garageCarMesh;
+      const ud = carMesh && carMesh.userData;
+
+      // Active emission burst
+      if (this.timer > 0 && this.activeDef && carMesh) {
+        this.timer = Math.max(0, this.timer - safeDt);
+        this.revPhase += safeDt;
+        const info = this.getCarGeometryInfo();
+        const intensity = Math.min(1, this.timer / Math.max(0.15, this.duration * 0.35));
+
+        if (this.activeKind === 'nitro') {
+          this.spawnAccum += safeDt;
+          const interval = lepmOn ? 0.045 : 0.026;
+          while (this.spawnAccum >= interval) {
+            this.spawnAccum -= interval;
+            const offsets = info.exOffsets;
+            for (let i = 0; i < offsets.length; i++) {
+              const exX = offsets[i];
+              // Outer flame plume
+              this.spawnParticle(
+                exX + (Math.random() - 0.5) * 0.03,
+                info.exY + (Math.random() - 0.5) * 0.03,
+                info.hl + 0.14,
+                (Math.random() - 0.5) * 0.35,
+                0.28 + Math.random() * 0.25,
+                4.2 + Math.random() * 1.4,
+                this.activeDef.outerHex,
+                0.22,
+                0.42,
+                -0.85,
+                0.78,
+                true
+              );
+              // Bright inner core on non-LEPM
+              if (!lepmOn) {
+                this.spawnParticle(
+                  exX,
+                  info.exY,
+                  info.hl + 0.12,
+                  (Math.random() - 0.5) * 0.15,
+                  0.14,
+                  5.2,
+                  this.activeDef.coreHex,
+                  0.14,
+                  0.24,
+                  -0.55,
+                  0.92,
+                  true
+                );
+              }
+            }
+          }
+
+          // Pulsing floor glow behind exhaust pipes
+          if (this.glowMesh && this.glowMat) {
+            this.glowMesh.visible = true;
+            this.glowMesh.position.set(0, info.carY + 0.025, info.hl + 1.45);
+            this.glowMat.color.setHex(this.activeDef.poolHex);
+            this.glowMat.opacity = (0.55 + Math.sin(this.revPhase * 42) * 0.18) * intensity;
+          }
+
+          // Subtle chassis rev vibration on turntable
+          if (ud && ud.bodyGroup) {
+            ud.bodyGroup.rotation.z = Math.sin(this.revPhase * 52) * 0.012 * intensity;
+            ud.bodyGroup.rotation.x = -0.014 * intensity;
+          }
+        } else if (this.activeKind === 'smoke') {
+          if (this.glowMesh) this.glowMesh.visible = false;
+          this.spawnAccum += safeDt;
+          const interval = lepmOn ? 0.055 : 0.032;
+          while (this.spawnAccum >= interval) {
+            this.spawnAccum -= interval;
+            const sides = [-1, 1];
+            for (let s = 0; s < 2; s++) {
+              const side = sides[s];
+              this.spawnParticle(
+                side * info.halfW + (Math.random() - 0.5) * 0.16,
+                info.carY + 0.16,
+                info.wxR + 0.18 + (Math.random() - 0.5) * 0.14,
+                side * (0.65 + Math.random() * 0.55),
+                0.95 + Math.random() * 0.55,
+                1.25 + Math.random() * 0.75,
+                sampleSmokeHex(this.activeDef),
+                0.78,
+                0.52,
+                1.55,
+                0.62,
+                false
+              );
+            }
+          }
+
+          // Spin rear wheels during burnout smoke preview
+          if (ud && Array.isArray(ud.wheelMeshes)) {
+            this.wheelSpinSpeed = 26 * intensity;
+            for (let w = 2; w < ud.wheelMeshes.length; w++) {
+              ud.wheelMeshes[w].rotation.x -= this.wheelSpinSpeed * safeDt;
+            }
+          }
+          if (ud && ud.bodyGroup) {
+            ud.bodyGroup.rotation.x = -0.018 * intensity;
+            ud.bodyGroup.rotation.z = Math.sin(this.revPhase * 24) * 0.006 * intensity;
+          }
+        }
+
+        if (this.timer <= 0) {
+          this.activeKind = null;
+          if (this.glowMesh) this.glowMesh.visible = false;
+        }
+      } else if (ud && ud.bodyGroup) {
+        // Smoothly settle turntable chassis back to level
+        ud.bodyGroup.rotation.z *= Math.exp(-12 * safeDt);
+        ud.bodyGroup.rotation.x *= Math.exp(-12 * safeDt);
+      }
+
+      // Advance live pooled particles
+      for (let i = 0; i < this.pool.length; i++) {
+        const p = this.pool[i];
+        if (p.life <= 0) continue;
+        p.life -= safeDt;
+        if (p.life <= 0) {
+          p.mesh.visible = false;
+          continue;
+        }
+        p.mesh.position.x += p.vx * safeDt;
+        p.mesh.position.y += p.vy * safeDt;
+        p.mesh.position.z += p.vz * safeDt;
+        // Soft aerodynamic drag on rising smoke/flame
+        const drag = Math.exp(-1.4 * safeDt);
+        p.vx *= drag;
+        p.vz *= drag;
+
+        const lifeFrac = p.life / p.maxLife;
+        p.mesh.material.opacity = lifeFrac * p.baseOpacity;
+        const nextScale = Math.max(0.04, p.mesh.scale.x + p.grow * safeDt);
+        p.mesh.scale.setScalar(nextScale);
+      }
+    }
+  };
+
+  // Stop turntable FX cleanly whenever previews are cleared or Garage vehicle switches
+  COS.onClearPreviewHooks.push(() => GarageFxEngine.stop());
+
+  // -------------------------------------------------------------------------
+  // 7. LIFECYCLE HOOKS (START RACE, FINISH RACE, GARAGE UPDATE)
+  // -------------------------------------------------------------------------
+  if (typeof App.startRace === 'function' && !App.startRace.__apexCosP2AWrapped) {
+    const origStartRace = App.startRace;
+    const wrappedStartRace = function () {
+      GarageFxEngine.stop();
+      const res = origStartRace.apply(this, arguments);
+      const sync = () => {
+        refreshActiveRaceFxDefs();
+        applyRaceNitroVisuals();
+      };
+      if (res && typeof res.then === 'function') return res.then(v => { sync(); return v; });
+      sync();
+      return res;
+    };
+    wrappedStartRace.__apexCosP2AWrapped = true;
+    App.startRace = wrappedStartRace;
+  }
+
+  if (typeof App.buildGarageScene === 'function' && !App.buildGarageScene.__apexCosP2AWrapped) {
+    const origBuildGarage = App.buildGarageScene;
+    const wrappedBuildGarage = function () {
+      resetRaceNitroHud();
+      GarageFxEngine.stop();
+      return origBuildGarage.apply(this, arguments);
+    };
+    wrappedBuildGarage.__apexCosP2AWrapped = true;
+    App.buildGarageScene = wrappedBuildGarage;
+  }
+
+  if (typeof App.loadGarageVehicle === 'function' && !App.loadGarageVehicle.__apexCosP2AWrapped) {
+    const origLoadCar = App.loadGarageVehicle;
+    const wrappedLoadCar = function () {
+      GarageFxEngine.stop();
+      return origLoadCar.apply(this, arguments);
+    };
+    wrappedLoadCar.__apexCosP2AWrapped = true;
+    App.loadGarageVehicle = wrappedLoadCar;
+  }
+
+  if (typeof App.updateCameraAndHUD === 'function' && !App.updateCameraAndHUD.__apexCosP2AWrapped) {
+    const origUpdateCamHUD = App.updateCameraAndHUD;
+    const wrappedUpdateCamHUD = function (alpha, frameDt) {
+      const res = origUpdateCamHUD.apply(this, arguments);
+      if (this.mode === 'garage') {
+        GarageFxEngine.update(frameDt);
+      }
+      return res;
+    };
+    wrappedUpdateCamHUD.__apexCosP2AWrapped = true;
+    App.updateCameraAndHUD = wrappedUpdateCamHUD;
+  }
+
+  // Expose FX Engine API for Phase 2 — Part 2 (Section 30B UI)
+  COS.fx = {
+    NITRO_FX,
+    SMOKE_FX,
+    getOwnedNitroFx,
+    getOwnedSmokeFx,
+    getNitroDef,
+    getSmokeDef,
+    applyRaceNitroVisuals,
+    triggerNitroPreview: (id) => GarageFxEngine.triggerNitroPreview(id),
+    triggerSmokePreview: (id) => GarageFxEngine.triggerSmokePreview(id),
+    stopGaragePreview: () => GarageFxEngine.stop()
+  };
+
+  console.info('[ApexCosmetics] Part 2A/3 (Drift Smoke & Nitro FX Engine) installed.');
+})();
+    /* =========================================================================
+30B. ENDGAME COSMETICS — PART 2B/3: GARAGE FX SUB-TAB UI & LIVE CONTROLS
+     - Registers the "FX" sub-tab inside Garage → Customise
+     - Live "Test Nitro" & "Test Smoke" turntable controls (+ T hotkey)
+     - 2-column Nitro Flames & Drift Tyre Smoke grids with Try-Before-You-Buy
+     - Smooth rear-3/4 camera swing when previewing from the front of the car
+     - Full keyboard accessibility (Tab, Enter/Space, focus preservation)
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (typeof App === 'undefined' || typeof SAVE === 'undefined') {
+    console.warn('[ApexCosmetics P2B] Paste right before the final closing })(); of the main <script>.');
+    return;
+  }
+
+  const COS = window.__ApexCosmetics;
+  if (!COS || !COS.fx) {
+    console.warn('[ApexCosmetics P2B] Sections 29 and 30A must be pasted above Section 30B.');
+    return;
+  }
+  if (window.__apexCosmeticsPart2BInstalled) return;
+  window.__apexCosmeticsPart2BInstalled = true;
+
+  const FX = COS.fx;
+
+  // -------------------------------------------------------------------------
+  // 1. STYLES (COMPACT TEST BAR MATCHING EXISTING GARAGE DESIGN)
+  // -------------------------------------------------------------------------
+  if (!document.getElementById('apex-cosmetics-fx-style')) {
+    const style = document.createElement('style');
+    style.id = 'apex-cosmetics-fx-style';
+    style.textContent = `
+      .cos-fx-test-bar {
+        display: flex;
+        gap: 6px;
+        margin-bottom: 6px;
+      }
+      .cos-fx-test-bar .btn {
+        flex: 1;
+        padding: 6px 8px;
+        font-size: 10px;
+      }
+      .cos-fx-hint {
+        font-size: 9px;
+        color: var(--text-dim);
+        text-align: center;
+        margin-bottom: 4px;
+        letter-spacing: 0.03em;
+      }
+    `;
+    document.head?.appendChild(style);
+  }
+
+  // -------------------------------------------------------------------------
+  // 2. SMOOTH INTERRUPTIBLE REAR-3/4 CAMERA SWING FOR FX PREVIEWS
+  //    Only nudges the camera if currently looking at the front bumper.
+  // -------------------------------------------------------------------------
+  const CAM_SWING = {
+    active: false,
+    targetAngle: 0.56,
+    lastTestedKind: 'nitro'
+  };
+
+  function wrapRad(a) {
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    return a;
+  }
+
+  function swingCameraToRearIfNeeded() {
+    if (App.mode !== 'garage' || App.garageDragging) return;
+    // Car rear faces +Z (cos(angle) > 0); only swing if camera is toward the front half
+    if (Math.cos(App.garageOrbitAngle) < 0.25) {
+      CAM_SWING.active = true;
+      App.garageOrbitVel = 0;
+    }
+  }
+
+  if (typeof App.updateCameraAndHUD === 'function' && !App.updateCameraAndHUD.__apexCosP2BWrapped) {
+    const origUpdateCam = App.updateCameraAndHUD;
+    const wrappedUpdateCam = function (alpha, frameDt) {
+      if (CAM_SWING.active) {
+        if (this.mode !== 'garage' || this.garageDragging) {
+          CAM_SWING.active = false;
+        } else {
+          const dt = Math.min(0.05, Math.max(0.0001, frameDt || 0.016));
+          const diff = wrapRad(CAM_SWING.targetAngle - this.garageOrbitAngle);
+          if (Math.abs(diff) < 0.025) {
+            this.garageOrbitAngle = CAM_SWING.targetAngle;
+            CAM_SWING.active = false;
+          } else {
+            this.garageOrbitAngle += diff * (1 - Math.exp(-7.5 * dt));
+          }
+          // Keep pitch in a clean view for exhaust & rear tyres
+          this.garagePitch += (0.26 - this.garagePitch) * (1 - Math.exp(-6.0 * dt));
+        }
+      }
+      return origUpdateCam.apply(this, arguments);
+    };
+    wrappedUpdateCam.__apexCosP2BWrapped = true;
+    App.updateCameraAndHUD = wrappedUpdateCam;
+  }
+
+  COS.onClearPreviewHooks.push(() => {
+    CAM_SWING.active = false;
+  });
+
+  // -------------------------------------------------------------------------
+  // 3. FOCUS-PRESERVING RE-RENDER HELPER FOR KEYBOARD NAVIGATION
+  // -------------------------------------------------------------------------
+  let pendingFocusSelector = null;
+
+  function renderGaragePreservingFocus(focusSelector) {
+    pendingFocusSelector = focusSelector || null;
+    App.renderGarage();
+    if (pendingFocusSelector) {
+      const target = document.querySelector(pendingFocusSelector);
+      pendingFocusSelector = null;
+      if (target && typeof target.focus === 'function') {
+        target.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. REUSABLE FX CATEGORY GRID + LIVE TRY-BEFORE-YOU-BUY CARD
+  // -------------------------------------------------------------------------
+  function renderFxCategory(container, opts) {
+    const {
+      car,
+      kind,         // 'nitro' | 'smoke'
+      title,
+      catalog,
+      storeKey,     // 'nitroFx' | 'smokeFx'
+      customKey,    // 'nitroFx' | 'smokeFx'
+      previewKey,   // 'nitroFx' | 'smokeFx'
+      equippedId,
+      triggerFn
+    } = opts;
+
+    const store = COS.ensureSave();
+    const ownedList = store[storeKey];
+
+    const hdr = document.createElement('div');
+    hdr.className = 'cos-section-hdr';
+    hdr.innerHTML = `<span>${title}</span><span style="font-size:9px;color:var(--text-dim);">ALL VEHICLES</span>`;
+    container.appendChild(hdr);
+
+    const grid = document.createElement('div');
+    grid.className = 'cos-grid';
+
+    catalog.forEach(item => {
+      const isOwned = ownedList.includes(item.id);
+      const isPreview = COS.preview[previewKey] === item.id;
+      const isEquipped = equippedId === item.id && !COS.preview[previewKey];
+      const reqInfo = COS.checkRequirement(item.req);
+      const lockedByReq = !isOwned && !reqInfo.met;
+
+      const chip = document.createElement('div');
+      chip.className = 'cos-chip' +
+        (isEquipped ? ' equipped' : '') +
+        (isPreview ? ' previewing' : '') +
+        (lockedByReq ? ' prestige-locked' : '');
+      chip.tabIndex = 0;
+      chip.setAttribute('role', 'button');
+      chip.dataset.cosFxKind = kind;
+      chip.dataset.cosFxId = item.id;
+
+      let subTxt = 'OWNED';
+      if (isEquipped) subTxt = 'EQUIPPED';
+      else if (isPreview) subTxt = 'PREVIEWING';
+      else if (lockedByReq) subTxt = `🔒 ${reqInfo.shortLabel}`;
+      else if (!isOwned) subTxt = `${item.price.toLocaleString()} CR`;
+
+      chip.innerHTML = `
+        <span class="cos-orb" style="background:${item.swatchCss};"></span>
+        <div class="cos-chip-meta">
+          <div class="cos-chip-name">${item.name}</div>
+          <div class="cos-chip-sub mono">${subTxt}</div>
+        </div>
+      `;
+
+      const activate = (fromKeyboard) => {
+        if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+        CAM_SWING.lastTestedKind = kind;
+        swingCameraToRearIfNeeded();
+
+        if (isOwned) {
+          COS.preview[previewKey] = null;
+          if (SAVE.custom && SAVE.custom[car.id]) {
+            SAVE.custom[car.id][customKey] = item.id;
+          }
+          if (typeof persistSave === 'function') persistSave();
+        } else {
+          COS.preview[previewKey] = item.id;
+        }
+
+        const sel = fromKeyboard ? `.cos-chip[data-cos-fx-kind="${kind}"][data-cos-fx-id="${item.id}"]` : null;
+        renderGaragePreservingFocus(sel);
+        triggerFn(item.id);
+      };
+
+      chip.onclick = () => activate(false);
+      chip.onkeydown = e => {
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          e.stopPropagation();
+          activate(true);
+        }
+      };
+
+      grid.appendChild(chip);
+    });
+
+    container.appendChild(grid);
+
+    // Live Try-Before-You-Buy box for previewed unowned FX
+    const previewId = COS.preview[previewKey];
+    if (previewId && !ownedList.includes(previewId)) {
+      const item = catalog.find(f => f.id === previewId);
+      if (!item) return;
+
+      const reqInfo = COS.checkRequirement(item.req);
+      const box = document.createElement('div');
+      box.className = 'cos-buy-box' + (!reqInfo.met ? ' locked-box' : '');
+
+      const titleEl = document.createElement('div');
+      titleEl.className = 'cos-buy-title';
+      titleEl.innerHTML = `<span>${reqInfo.met ? 'LIVE PREVIEW' : 'PRESTIGE LOCKED'}: ${item.name.toUpperCase()}</span><span class="mono">${item.price.toLocaleString()} CR</span>`;
+
+      const descEl = document.createElement('div');
+      descEl.className = 'cos-buy-desc';
+      descEl.textContent = reqInfo.met
+        ? `${item.desc} Unlocks permanently for all vehicles.`
+        : `${reqInfo.detail}. Previewing on turntable — unlock milestone to purchase.`;
+
+      const actions = document.createElement('div');
+      actions.className = 'cos-buy-actions';
+
+      const buyBtn = document.createElement('button');
+      buyBtn.type = 'button';
+      buyBtn.className = 'btn btn-sm btn-amber';
+      buyBtn.style.flex = '1';
+
+      if (!reqInfo.met) {
+        buyBtn.textContent = `🔒 ${reqInfo.shortLabel}`;
+        buyBtn.disabled = true;
+      } else if (SAVE.credits < item.price) {
+        buyBtn.textContent = `NEED ${item.price.toLocaleString()} CR`;
+        buyBtn.disabled = true;
+      } else {
+        buyBtn.textContent = `BUY (${item.price.toLocaleString()} CR)`;
+        buyBtn.onclick = () => {
+          if (SAVE.credits < item.price) return;
+          SAVE.credits -= item.price;
+          ownedList.push(item.id);
+          if (SAVE.custom && SAVE.custom[car.id]) {
+            SAVE.custom[car.id][customKey] = item.id;
+          }
+          COS.preview[previewKey] = null;
+          if (typeof persistSave === 'function') persistSave();
+          if (typeof AudioEngine !== 'undefined') AudioEngine.playTone?.(740, 0.24, 'triangle', 0.2, 980);
+          if (typeof showToast === 'function') showToast(`Unlocked ${item.name}!`);
+          CAM_SWING.lastTestedKind = kind;
+          swingCameraToRearIfNeeded();
+          renderGaragePreservingFocus(`.cos-chip[data-cos-fx-kind="${kind}"][data-cos-fx-id="${item.id}"]`);
+          triggerFn(item.id);
+        };
+      }
+
+      const replayBtn = document.createElement('button');
+      replayBtn.type = 'button';
+      replayBtn.className = 'btn btn-sm btn-cyan';
+      replayBtn.textContent = 'Test';
+      replayBtn.onclick = () => {
+        CAM_SWING.lastTestedKind = kind;
+        swingCameraToRearIfNeeded();
+        triggerFn(item.id);
+      };
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn btn-sm';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.onclick = () => {
+        if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+        COS.preview[previewKey] = null;
+        FX.stopGaragePreview();
+        renderGaragePreservingFocus(`.cos-chip[data-cos-fx-kind="${kind}"][data-cos-fx-id="${equippedId}"]`);
+      };
+
+      actions.append(buyBtn, replayBtn, cancelBtn);
+      box.append(titleEl, descEl, actions);
+      container.appendChild(box);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 5. REGISTER "FX" SUB-TAB IN GARAGE → CUSTOMISE
+  // -------------------------------------------------------------------------
+  COS.registerTab({
+    id: 'fx',
+    label: 'FX',
+    order: 2,
+    render(container, car, owned) {
+      if (!owned || !car) {
+        const note = document.createElement('p');
+        note.style.cssText = 'font-size:12px;color:var(--text-dim);';
+        note.textContent = 'Purchase this vehicle to customise Nitro flames & Drift smoke FX.';
+        container.appendChild(note);
+        return;
+      }
+
+      const equippedNitro = FX.getOwnedNitroFx(car.id);
+      const equippedSmoke = FX.getOwnedSmokeFx(car.id);
+      const activeNitro = COS.preview.nitroFx || equippedNitro;
+      const activeSmoke = COS.preview.smokeFx || equippedSmoke;
+
+      // Top Live Test Bar
+      const testBar = document.createElement('div');
+      testBar.className = 'cos-fx-test-bar';
+
+      const testNitroBtn = document.createElement('button');
+      testNitroBtn.type = 'button';
+      testNitroBtn.className = 'btn btn-sm btn-cyan';
+      testNitroBtn.textContent = '⚡ Test Nitro';
+      testNitroBtn.onclick = () => {
+        CAM_SWING.lastTestedKind = 'nitro';
+        swingCameraToRearIfNeeded();
+        FX.triggerNitroPreview(activeNitro);
+      };
+
+      const testSmokeBtn = document.createElement('button');
+      testSmokeBtn.type = 'button';
+      testSmokeBtn.className = 'btn btn-sm btn-amber';
+      testSmokeBtn.textContent = '🔥 Test Smoke';
+      testSmokeBtn.onclick = () => {
+        CAM_SWING.lastTestedKind = 'smoke';
+        swingCameraToRearIfNeeded();
+        FX.triggerSmokePreview(activeSmoke);
+      };
+
+      testBar.append(testNitroBtn, testSmokeBtn);
+      container.appendChild(testBar);
+
+      const hint = document.createElement('div');
+      hint.className = 'cos-fx-hint';
+      hint.textContent = 'Click any FX to preview live • Press T to replay';
+      container.appendChild(hint);
+
+      // Nitro Flames Category
+      renderFxCategory(container, {
+        car,
+        kind: 'nitro',
+        title: 'Nitro Exhaust Flames',
+        catalog: FX.NITRO_FX,
+        storeKey: 'nitroFx',
+        customKey: 'nitroFx',
+        previewKey: 'nitroFx',
+        equippedId: equippedNitro,
+        triggerFn: id => FX.triggerNitroPreview(id)
+      });
+
+      // Drift Tyre Smoke Category
+      renderFxCategory(container, {
+        car,
+        kind: 'smoke',
+        title: 'Drift Tyre Smoke',
+        catalog: FX.SMOKE_FX,
+        storeKey: 'smokeFx',
+        customKey: 'smokeFx',
+        previewKey: 'smokeFx',
+        equippedId: equippedSmoke,
+        triggerFn: id => FX.triggerSmokePreview(id)
+      });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // 6. KEYBOARD SHORTCUT: PRESS "T" IN GARAGE → CUSTOMISE → FX TO TEST LIVE
+  // -------------------------------------------------------------------------
+  window.addEventListener('keydown', e => {
+    if (e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code !== 'KeyT') return;
+
+    const tag = document.activeElement && document.activeElement.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
+    if (App.mode !== 'garage') return;
+    if (!document.getElementById('screen-garage')?.classList.contains('active')) return;
+    if (document.querySelector('.overlay-backdrop.active')) return;
+
+    const customPanel = document.getElementById('garage-tab-custom');
+    if (!customPanel || customPanel.style.display === 'none') return;
+    if (COS.activeSubTab !== 'fx') return;
+
+    const carId = App.garageSelectedCar || SAVE.selectedCar;
+    if (!Array.isArray(SAVE.ownedCars) || !SAVE.ownedCars.includes(carId)) return;
+
+    e.preventDefault();
+    swingCameraToRearIfNeeded();
+
+    if (CAM_SWING.lastTestedKind === 'smoke') {
+      FX.triggerSmokePreview(COS.preview.smokeFx || FX.getOwnedSmokeFx(carId));
+    } else {
+      FX.triggerNitroPreview(COS.preview.nitroFx || FX.getOwnedNitroFx(carId));
+    }
+  });
+
+  // Refresh Garage immediately if it's already open
+  if (document.getElementById('screen-garage')?.classList.contains('active')) {
+    App.renderGarage();
+  }
+
+  console.info('[ApexCosmetics] Part 2B/3 (Garage FX Sub-Tab UI & Live Controls) installed.');
+})();
+    /* =========================================================================
+31A. ENDGAME COSMETICS — PART 3A/3: 3D SHOWROOM THEMES ENGINE
+     - 5 Showroom Themes: Default APEX Bay, White Photography Studio,
+       Neon Cyber Deck, Sunset Rooftop Helipad & Obsidian Pit Bay (9/9 Awards)
+     - Theme-specific PMREM reflection cubemaps, lighting, skies & geometry
+     - Cached shared procedural floor/sky textures (zero VRAM leaks on switch)
+     - Ambient showroom animations (pulsing neon, aviation beacons & embers)
+     - Full LEPM (GT 730) & Exotic Paint Finish reflection compatibility
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (
+    typeof THREE === 'undefined' ||
+    typeof App === 'undefined' ||
+    typeof SAVE === 'undefined' ||
+    typeof scene === 'undefined' ||
+    typeof renderer === 'undefined' ||
+    typeof camera === 'undefined'
+  ) {
+    console.warn('[ApexCosmetics P3A] Paste right before the final closing })(); of the main <script>.');
+    return;
+  }
+
+  const COS = window.__ApexCosmetics;
+  if (!COS) {
+    console.warn('[ApexCosmetics P3A] Section 29 (Part 1) must be pasted above Section 31A.');
+    return;
+  }
+  if (window.__apexCosmeticsPart3AInstalled) return;
+  window.__apexCosmeticsPart3AInstalled = true;
+
+  const TAU = Math.PI * 2;
+
+  // -------------------------------------------------------------------------
+  // 1. SHOWROOM CATALOG (OBSIDIAN PIT BAY LOCKED BEHIND ALL ACHIEVEMENTS)
+  // -------------------------------------------------------------------------
+  const SHOWROOMS = [
+    {
+      id: 'default',
+      name: 'APEX Bay',
+      price: 0,
+      req: null,
+      swatchCss: 'linear-gradient(135deg, #00e5ff 0%, #111827 55%, #e63946 100%)',
+      desc: 'Classic dark motorsport hangar with cyan & crimson lighting.'
+    },
+    {
+      id: 'studio',
+      name: 'White Studio',
+      price: 20000,
+      req: null,
+      swatchCss: 'linear-gradient(135deg, #ffffff 0%, #cbd5e1 65%, #334155 100%)',
+      desc: 'Seamless white photography cyclorama with crisp softbox reflections.'
+    },
+    {
+      id: 'cyber',
+      name: 'Neon Cyber Deck',
+      price: 28000,
+      req: null,
+      swatchCss: 'linear-gradient(135deg, #00e5ff 0%, #6d28d9 52%, #f43f5e 100%)',
+      desc: 'Wet hexagonal midnight deck with neon rib arches & skyline glow.'
+    },
+    {
+      id: 'rooftop',
+      name: 'Sunset Helipad',
+      price: 35000,
+      req: null,
+      swatchCss: 'linear-gradient(135deg, #fef08a 0%, #f97316 48%, #312e81 100%)',
+      desc: 'Golden-hour concrete skyscraper helipad overlooking a dusk skyline.'
+    },
+    {
+      id: 'obsidian',
+      name: 'Obsidian Pit Bay',
+      price: 40000,
+      req: 'ach_all',
+      swatchCss: 'linear-gradient(135deg, #fef08a 0%, #ea580c 45%, #1c1214 100%)',
+      desc: 'Industrial volcanic pit command bay with glowing magma floor grates.'
+    }
+  ];
+
+  // Subtle top readability scrim when bright White Studio is active
+  if (!document.getElementById('apex-showroom-style')) {
+    const style = document.createElement('style');
+    style.id = 'apex-showroom-style';
+    style.textContent = `
+      body.cos-room-studio #screen-garage .top-bar,
+      body.cos-room-studio #screen-menu .top-bar {
+        background: linear-gradient(180deg, rgba(9, 11, 16, 0.72) 0%, rgba(9, 11, 16, 0.28) 78%, rgba(9, 11, 16, 0) 100%);
+        padding: 8px 12px;
+        margin: -6px -10px 8px -10px;
+        border-radius: 12px;
+      }
+      body.cos-room-studio #screen-menu {
+        background: linear-gradient(90deg, rgba(9, 11, 16, 0.88) 0%, rgba(9, 11, 16, 0.44) 50%, rgba(9, 11, 16, 0.14) 100%);
+      }
+    `;
+    document.head?.appendChild(style);
+  }
+
+  function getShowroomDef(id) {
+    return SHOWROOMS.find(s => s.id === id) || SHOWROOMS[0];
+  }
+
+  function getOwnedShowroomId() {
+    const store = COS.ensureSave();
+    return store.showrooms.includes(store.activeShowroom) ? store.activeShowroom : 'default';
+  }
+
+  function getEffectiveShowroomId() {
+    return COS.preview.showroom || getOwnedShowroomId();
+  }
+
+  function isLowEndActive() {
+    return document.body.classList.contains('apex-lepm-active');
+  }
+
+  function tagShared(tex) {
+    return typeof markShared === 'function' ? markShared(tex) : tex;
+  }
+
+  function makeSharedCanvasTex(canvas, repX = 1, repY = 1, repeat = true, isColor = true) {
+    const tex = new THREE.CanvasTexture(canvas);
+    const wrap = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+    tex.wrapS = wrap;
+    tex.wrapT = wrap;
+    if (repeat) tex.repeat.set(repX, repY);
+    if (isColor) tex.encoding = THREE.sRGBEncoding;
+    tex.anisotropy = isLowEndActive() ? 2 : 8;
+    return tagShared(tex);
+  }
+
+  // Deterministic PRNG for crisp reproducible procedural showroom textures
+  function makeRng(seed) {
+    let s = (seed >>> 0) || 1;
+    return () => {
+      s = (s + 0x6D2B79F5) >>> 0;
+      let t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // 2. LAZILY CACHED SHARED SHOWROOM TEXTURES (CREATED ONCE, ZERO LEAKS)
+  // -------------------------------------------------------------------------
+  const texCache = {};
+
+  function getStudioFloorTex() {
+    if (texCache.studioFloor) return texCache.studioFloor;
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 512;
+    const ctx = c.getContext('2d');
+    const rng = makeRng(3101);
+
+    ctx.fillStyle = '#dde4ee';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 4200; i++) {
+      const v = 212 + Math.floor(rng() * 18);
+      ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+      ctx.fillRect(rng() * 512, rng() * 512, 2, 2);
+    }
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, 510, 510);
+    texCache.studioFloor = makeSharedCanvasTex(c, 9, 9, true, true);
+    return texCache.studioFloor;
+  }
+
+  function getCyberFloorTex() {
+    if (texCache.cyberFloor) return texCache.cyberFloor;
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 512;
+    const ctx = c.getContext('2d');
+    const rng = makeRng(3109);
+
+    ctx.fillStyle = '#070614';
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Wet micro-speckle reflection noise
+    for (let i = 0; i < 3600; i++) {
+      const v = 10 + Math.floor(rng() * 18);
+      ctx.fillStyle = `rgb(${v},${v + 2},${v + 12})`;
+      ctx.fillRect(rng() * 512, rng() * 512, 2, 2);
+    }
+
+    // Tileable hexagonal deck grid
+    const r = 32;
+    const dx = r * 1.5;
+    const dy = r * Math.sqrt(3);
+    const drawHex = (cx, cy, rad) => {
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU;
+        const px = cx + Math.cos(a) * rad;
+        const py = cy + Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    };
+
+    for (let col = -1; col <= 12; col++) {
+      for (let row = -1; row <= 12; row++) {
+        const cx = col * dx;
+        const cy = row * dy + ((col & 1) ? dy * 0.5 : 0);
+        drawHex(cx, cy, r - 2);
+        ctx.fillStyle = ((col + row) % 3 === 0) ? '#0c0b22' : '#09081a';
+        ctx.fill();
+        ctx.strokeStyle = ((col + row) % 4 === 0)
+          ? 'rgba(244, 63, 94, 0.34)'
+          : 'rgba(0, 229, 255, 0.28)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+
+    // Glowing wet reflection sheen diagonal
+    const g = ctx.createLinearGradient(0, 0, 512, 512);
+    g.addColorStop(0, 'rgba(0, 229, 255, 0.08)');
+    g.addColorStop(0.5, 'rgba(168, 85, 247, 0.06)');
+    g.addColorStop(1, 'rgba(244, 63, 94, 0.08)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 512);
+
+    texCache.cyberFloor = makeSharedCanvasTex(c, 7, 7, true, true);
+    return texCache.cyberFloor;
+  }
+
+  function getRooftopFloorTex() {
+    if (texCache.rooftopFloor) return texCache.rooftopFloor;
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 512;
+    const ctx = c.getContext('2d');
+    const rng = makeRng(3121);
+
+    ctx.fillStyle = '#3b3c46';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 6500; i++) {
+      const v = 46 + Math.floor(rng() * 34);
+      ctx.fillStyle = `rgb(${v + 4},${v + 2},${v + 6})`;
+      ctx.fillRect(rng() * 512, rng() * 512, 2 + (rng() > 0.8 ? 1 : 0), 2);
+    }
+
+    // Concrete slab expansion joints
+    ctx.strokeStyle = 'rgba(18, 19, 26, 0.55)';
+    ctx.lineWidth = 3;
+    for (let i = 0; i <= 512; i += 128) {
+      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 512); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(512, i); ctx.stroke();
+    }
+
+    texCache.rooftopFloor = makeSharedCanvasTex(c, 8, 8, true, true);
+    return texCache.rooftopFloor;
+  }
+
+  function getHelipadMarkingsTex() {
+    if (texCache.helipadMark) return texCache.helipadMark;
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 512;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, 512, 512);
+
+    // Outer yellow aviation warning ring
+    ctx.strokeStyle = 'rgba(255, 183, 3, 0.88)';
+    ctx.lineWidth = 14;
+    ctx.beginPath(); ctx.arc(256, 256, 236, 0, TAU); ctx.stroke();
+
+    // Dashed inner safety ring
+    ctx.setLineDash([28, 18]);
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.65)';
+    ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.arc(256, 256, 206, 0, TAU); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Bold painted 'H' under the car
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.28)';
+    ctx.fillRect(168, 154, 30, 204);
+    ctx.fillRect(314, 154, 30, 204);
+    ctx.fillRect(168, 240, 176, 32);
+
+    texCache.helipadMark = makeSharedCanvasTex(c, 1, 1, false, true);
+    return texCache.helipadMark;
+  }
+
+  function getSunsetSkyTex() {
+    if (texCache.sunsetSky) return texCache.sunsetSky;
+    const W = 1024, H = 512;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const ctx = c.getContext('2d');
+    const rng = makeRng(3137);
+
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0.00, '#0f1030');
+    g.addColorStop(0.24, '#2d1c59');
+    g.addColorStop(0.42, '#9a3412');
+    g.addColorStop(0.51, '#f97316');
+    g.addColorStop(0.58, '#fde047');
+    g.addColorStop(0.68, '#7c2d12');
+    g.addColorStop(1.00, '#140c18');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle twilight stars near zenith
+    for (let i = 0; i < 180; i++) {
+      ctx.fillStyle = `rgba(255, 250, 240, ${0.2 + rng() * 0.65})`;
+      ctx.fillRect(rng() * W, rng() * H * 0.28, 1.5, 1.5);
+    }
+
+    // Glowing low golden-hour sun disc + corona
+    const sx = W * 0.66, sy = H * 0.49;
+    const sg = ctx.createRadialGradient(sx, sy, 10, sx, sy, 155);
+    sg.addColorStop(0.0, 'rgba(255, 255, 245, 1.0)');
+    sg.addColorStop(0.18, 'rgba(254, 240, 138, 0.92)');
+    sg.addColorStop(0.46, 'rgba(249, 115, 22, 0.45)');
+    sg.addColorStop(1.0, 'rgba(249, 115, 22, 0)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(sx - 160, sy - 160, 320, 320);
+
+    // Horizontally wrapped warm-lit sunset cloud ribbons
+    for (let i = 0; i < 36; i++) {
+      const cx = rng() * W;
+      const cy = H * (0.24 + rng() * 0.24);
+      const rx = 50 + rng() * 110;
+      const ry = 8 + rng() * 16;
+      [-W, 0, W].forEach(off => {
+        const ox = cx + off;
+        if (ox + rx < 0 || ox - rx > W) return;
+        ctx.save();
+        ctx.translate(ox, cy);
+        ctx.scale(1, ry / rx);
+        const cg = ctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
+        cg.addColorStop(0, 'rgba(254, 215, 170, 0.42)');
+        cg.addColorStop(0.55, 'rgba(180, 83, 9, 0.22)');
+        cg.addColorStop(1, 'rgba(180, 83, 9, 0)');
+        ctx.fillStyle = cg;
+        ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
+        ctx.restore();
+      });
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.encoding = THREE.sRGBEncoding;
+    texCache.sunsetSky = tagShared(tex);
+    return texCache.sunsetSky;
+  }
+
+  function getObsidianFloorSet() {
+    if (texCache.obsidianFloor) return texCache.obsidianFloor;
+    const size = 512;
+    const cAlb = document.createElement('canvas');
+    cAlb.width = size; cAlb.height = size;
+    const ctxAlb = cAlb.getContext('2d');
+
+    const cEmis = document.createElement('canvas');
+    cEmis.width = size; cEmis.height = size;
+    const ctxEmis = cEmis.getContext('2d');
+
+    const rng = makeRng(3163);
+
+    // Dark volcanic basalt / titanium industrial bay plate
+    ctxAlb.fillStyle = '#120e12';
+    ctxAlb.fillRect(0, 0, size, size);
+    ctxEmis.fillStyle = '#000000';
+    ctxEmis.fillRect(0, 0, size, size);
+
+    for (let i = 0; i < 4500; i++) {
+      const v = 16 + Math.floor(rng() * 18);
+      ctxAlb.fillStyle = `rgb(${v + 4},${v},${v + 2})`;
+      ctxAlb.fillRect(rng() * size, rng() * size, 2, 2);
+    }
+
+    // Heavy plate seams + corner rivets
+    ctxAlb.strokeStyle = '#070508';
+    ctxAlb.lineWidth = 4;
+    ctxAlb.strokeRect(2, 2, 508, 508);
+    ctxAlb.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+    ctxAlb.lineWidth = 2;
+    ctxAlb.beginPath();
+    ctxAlb.moveTo(256, 0); ctxAlb.lineTo(256, 512);
+    ctxAlb.moveTo(0, 256); ctxAlb.lineTo(512, 256);
+    ctxAlb.stroke();
+
+    // Recessed magma-lit pit drainage grates along tile borders
+    const drawGrate = (gx, gy, gw, gh, vertical) => {
+      const grad = vertical
+        ? ctxEmis.createLinearGradient(gx, gy, gx + gw, gy)
+        : ctxEmis.createLinearGradient(gx, gy, gx, gy + gh);
+      grad.addColorStop(0.0, '#7c2d12');
+      grad.addColorStop(0.5, '#ff7b00');
+      grad.addColorStop(1.0, '#7c2d12');
+
+      ctxEmis.fillStyle = grad;
+      ctxEmis.fillRect(gx, gy, gw, gh);
+      ctxAlb.fillStyle = '#ea580c';
+      ctxAlb.fillRect(gx, gy, gw, gh);
+
+      // Dark titanium grate ribs across the glowing magma channel
+      ctxEmis.fillStyle = '#000000';
+      ctxAlb.fillStyle = '#18141a';
+      if (vertical) {
+        for (let y = gy; y < gy + gh; y += 16) {
+          ctxEmis.fillRect(gx, y, gw, 7);
+          ctxAlb.fillRect(gx, y, gw, 7);
+        }
+      } else {
+        for (let x = gx; x < gx + gw; x += 16) {
+          ctxEmis.fillRect(x, gy, 7, gh);
+          ctxAlb.fillRect(x, gy, 7, gh);
+        }
+      }
+    };
+
+    drawGrate(18, 80, 20, 352, true);
+    drawGrate(474, 80, 20, 352, true);
+    drawGrate(80, 246, 352, 20, false);
+
+    texCache.obsidianFloor = {
+      map: makeSharedCanvasTex(cAlb, 8, 8, true, true),
+      emissiveMap: makeSharedCanvasTex(cEmis, 8, 8, true, true)
+    };
+    return texCache.obsidianFloor;
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. THEME-SPECIFIC PMREM REFLECTION CUBEMAP BUILDER
+  // -------------------------------------------------------------------------
+  function createShowroomEnvRT(themeId) {
+    if (typeof pmremGen === 'undefined' || !pmremGen) return null;
+    const envScene = new THREE.Scene();
+
+    if (themeId === 'studio') {
+      envScene.background = new THREE.Color(0xcbd5e1);
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(20, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0xdce4ef, side: THREE.BackSide })
+      );
+      envScene.add(dome);
+
+      // High-contrast studio light strips + charcoal floor bounce for crisp automotive curves
+      const darkBounce = new THREE.Mesh(
+        new THREE.SphereGeometry(19, 16, 8, 0, TAU, Math.PI * 0.56, Math.PI * 0.44),
+        new THREE.MeshBasicMaterial({ color: 0x334155, side: THREE.BackSide })
+      );
+      envScene.add(darkBounce);
+
+      const whiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      [-5, 0, 5].forEach(x => {
+        const box = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 16), whiteMat);
+        box.position.set(x, 8.5, 0);
+        box.rotation.x = Math.PI / 2;
+        envScene.add(box);
+      });
+      [-11, 11].forEach(x => {
+        const side = new THREE.Mesh(new THREE.PlaneGeometry(14, 3.2), whiteMat);
+        side.position.set(x, 3.5, 0);
+        side.rotation.y = x < 0 ? Math.PI / 2 : -Math.PI / 2;
+        envScene.add(side);
+      });
+    } else if (themeId === 'cyber') {
+      envScene.background = new THREE.Color(0x060414);
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(20, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0x0c0724, side: THREE.BackSide })
+      );
+      envScene.add(dome);
+
+      const cyanMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff });
+      const magMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+      const vioMat = new THREE.MeshBasicMaterial({ color: 0xa855f7 });
+
+      [-4.5, 0, 4.5].forEach((z, idx) => {
+        const arch = new THREE.Mesh(new THREE.PlaneGeometry(15, 1.1), idx === 1 ? vioMat : (idx === 0 ? cyanMat : magMat));
+        arch.position.set(0, 8.5, z);
+        arch.rotation.x = Math.PI / 2;
+        envScene.add(arch);
+      });
+      const leftBar = new THREE.Mesh(new THREE.PlaneGeometry(16, 2.4), cyanMat);
+      leftBar.position.set(-11, 2.8, 0);
+      leftBar.rotation.y = Math.PI / 2;
+      const rightBar = new THREE.Mesh(new THREE.PlaneGeometry(16, 2.4), magMat);
+      rightBar.position.set(11, 2.8, 0);
+      rightBar.rotation.y = -Math.PI / 2;
+      envScene.add(leftBar, rightBar);
+    } else if (themeId === 'rooftop') {
+      envScene.background = new THREE.Color(0x2d1c59);
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(22, 16, 12),
+        new THREE.MeshBasicMaterial({ map: getSunsetSkyTex(), side: THREE.BackSide })
+      );
+      envScene.add(dome);
+
+      const sunCard = new THREE.Mesh(
+        new THREE.CircleGeometry(4.5, 16),
+        new THREE.MeshBasicMaterial({ color: 0xfff7ed })
+      );
+      sunCard.position.set(11, 5.5, -10);
+      sunCard.lookAt(0, 1, 0);
+      envScene.add(sunCard);
+    } else if (themeId === 'obsidian') {
+      envScene.background = new THREE.Color(0x0d0709);
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(20, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0x160b0c, side: THREE.BackSide })
+      );
+      envScene.add(dome);
+
+      // Overhead warm halogen pit lamps + fiery lower volcanic under-reflection
+      const lampMat = new THREE.MeshBasicMaterial({ color: 0xfff1d6 });
+      [-3.5, 3.5].forEach(x => {
+        const lamp = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 14), lampMat);
+        lamp.position.set(x, 8.5, 0);
+        lamp.rotation.x = Math.PI / 2;
+        envScene.add(lamp);
+      });
+      const lavaRing = new THREE.Mesh(
+        new THREE.CylinderGeometry(13, 13, 2.4, 16, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0xff5a00, side: THREE.BackSide })
+      );
+      lavaRing.position.y = -0.8;
+      envScene.add(lavaRing);
+    }
+
+    const rt = pmremGen.fromScene(envScene, 0.04);
+    if (typeof disposeObject3D === 'function') disposeObject3D(envScene);
+    return rt;
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. SHOWROOM GEOMETRY & LIGHTING BUILDERS (TURNTABLE TOP ALWAYS AT y = +0.015)
+  // -------------------------------------------------------------------------
+  let showroomAnim = null;
+
+  function clearNonCarGarageObjects() {
+    showroomAnim = null;
+    for (let i = scene.children.length - 1; i >= 0; i--) {
+      const obj = scene.children[i];
+      if (!obj || obj === App.garageCarMesh) continue;
+      scene.remove(obj);
+      if (typeof disposeObject3D === 'function') disposeObject3D(obj);
+    }
+  }
+
+  function configureKeyShadow(light, allowShadow) {
+    if (!allowShadow) return;
+    light.castShadow = true;
+    const sz = SAVE.settings.graphics === 'ultra' ? 2048 : 1024;
+    light.shadow.mapSize.set(sz, sz);
+    light.shadow.camera.near = 1;
+    light.shadow.camera.far = 30;
+    light.shadow.camera.left = -5.5;
+    light.shadow.camera.right = 5.5;
+    light.shadow.camera.top = 5.5;
+    light.shadow.camera.bottom = -5.5;
+    light.shadow.bias = -0.0004;
+  }
+
+  function addTurntablePlinth(plinthColor, trimColor, ringColorA, ringColorB, sides = 48) {
+    const plinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.05, 3.25, 0.08, sides),
+      new THREE.MeshStandardMaterial({ color: plinthColor, metalness: 0.65, roughness: 0.24, envMapIntensity: 1.25 })
+    );
+    plinth.position.y = -0.025;
+    plinth.receiveShadow = true;
+    scene.add(plinth);
+
+    const trimRing = new THREE.Mesh(
+      new THREE.TorusGeometry(3.08, 0.045, 8, sides),
+      new THREE.MeshStandardMaterial({ color: trimColor, metalness: 0.9, roughness: 0.16, envMapIntensity: 1.4 })
+    );
+    trimRing.rotation.x = Math.PI / 2;
+    trimRing.position.y = 0.015;
+    scene.add(trimRing);
+
+    const animMats = [];
+    if (ringColorA !== null) {
+      const matA = new THREE.MeshBasicMaterial({ color: ringColorA, side: THREE.DoubleSide, transparent: true, opacity: 0.72 });
+      const ringA = new THREE.Mesh(new THREE.RingGeometry(2.80, 2.96, sides), matA);
+      ringA.rotation.x = -Math.PI / 2;
+      ringA.position.y = 0.02;
+      scene.add(ringA);
+      animMats.push(matA);
+    }
+    if (ringColorB !== null) {
+      const matB = new THREE.MeshBasicMaterial({ color: ringColorB, side: THREE.DoubleSide, transparent: true, opacity: 0.55 });
+      const ringB = new THREE.Mesh(new THREE.RingGeometry(2.50, 2.57, sides), matB);
+      ringB.rotation.x = -Math.PI / 2;
+      ringB.position.y = 0.021;
+      scene.add(ringB);
+      animMats.push(matB);
+    }
+    return animMats;
+  }
+
+  function buildWhiteStudio(allowShadow) {
+    scene.background = new THREE.Color(0xdbe4ef);
+    scene.fog = new THREE.Fog(0xdbe4ef, 18, 48);
+    renderer.toneMappingExposure = 1.02;
+
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x94a3b8, 1.05);
+    const key = new THREE.DirectionalLight(0xffffff, 1.35);
+    key.position.set(5.5, 10.5, 6.5);
+    configureKeyShadow(key, allowShadow);
+    const fillL = new THREE.DirectionalLight(0xe0f2fe, 0.62);
+    fillL.position.set(-7.5, 5.0, -4.5);
+    const rim = new THREE.DirectionalLight(0xfff7ed, 0.50);
+    rim.position.set(2.0, 4.5, -8.0);
+    scene.add(hemi, key, fillL, rim);
+
+    // Bright seamless floor
+    const floorGeo = new THREE.PlaneGeometry(60, 60);
+    floorGeo.rotateX(-Math.PI / 2);
+    const floor = new THREE.Mesh(
+      floorGeo,
+      new THREE.MeshStandardMaterial({
+        map: getStudioFloorTex(),
+        roughness: 0.32,
+        metalness: 0.08,
+        envMapIntensity: 0.85
+      })
+    );
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // Curved infinity cyclorama studio wall
+    const cycMat = new THREE.MeshStandardMaterial({
+      color: 0xe6edf5,
+      roughness: 0.86,
+      metalness: 0.02,
+      side: THREE.BackSide
+    });
+    const cycWall = new THREE.Mesh(new THREE.CylinderGeometry(20, 20, 14, 36, 1, true), cycMat);
+    cycWall.position.y = 6.9;
+    scene.add(cycWall);
+
+    // Clean matte-charcoal & silver turntable plinth
+    addTurntablePlinth(0x1f2937, 0xd4d4d8, 0xffffff, 0x94a3b8, 56);
+
+    // Overhead diffused studio softbox banks
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.35 });
+    const diffMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    [-3.4, 0, 3.4].forEach(sx => {
+      const rig = new THREE.Group();
+      rig.position.set(sx, 5.6, 0);
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.14, 8.2), frameMat);
+      const panel = new THREE.Mesh(new THREE.PlaneGeometry(1.02, 8.0), diffMat);
+      panel.rotation.x = Math.PI / 2;
+      panel.position.y = -0.075;
+      rig.add(housing, panel);
+      scene.add(rig);
+    });
+
+    // 4 studio strobe light stands around perimeter
+    const standMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.3 });
+    const poleGeo = new THREE.CylinderGeometry(0.05, 0.07, 4.4, 8);
+    const boxGeo = new THREE.BoxGeometry(1.5, 2.2, 0.18);
+    const faceGeo = new THREE.PlaneGeometry(1.36, 2.04);
+
+    [
+      [-7.8, -5.8], [7.8, -5.8], [-8.4, 4.6], [8.4, 4.6]
+    ].forEach(([px, pz]) => {
+      const stand = new THREE.Group();
+      stand.position.set(px, 0, pz);
+      stand.lookAt(0, 0, 0);
+
+      const pole = new THREE.Mesh(poleGeo, standMat);
+      pole.position.y = 2.2;
+      const head = new THREE.Mesh(boxGeo, standMat);
+      head.position.set(0, 3.3, 0.08);
+      const face = new THREE.Mesh(faceGeo, diffMat);
+      face.position.set(0, 3.3, 0.18);
+      stand.add(pole, head, face);
+      scene.add(stand);
+    });
+  }
+
+  function buildCyberDeck(allowShadow) {
+    scene.background = new THREE.Color(0x060414);
+    scene.fog = new THREE.Fog(0x09061e, 14, 44);
+    renderer.toneMappingExposure = 1.16;
+
+    const hemi = new THREE.HemisphereLight(0x38bdf8, 0x3b0764, 0.92);
+    const key = new THREE.DirectionalLight(0xe0f2fe, 1.32);
+    key.position.set(5.5, 9.5, 6.0);
+    configureKeyShadow(key, allowShadow);
+    const cyanSide = new THREE.DirectionalLight(0x00e5ff, 1.15);
+    cyanSide.position.set(-8.0, 4.2, -3.5);
+    const magSide = new THREE.DirectionalLight(0xf43f5e, 1.05);
+    magSide.position.set(8.0, 3.8, -4.5);
+    scene.add(hemi, key, cyanSide, magSide);
+
+    // Wet hexagonal cyber deck floor
+    const floorGeo = new THREE.PlaneGeometry(56, 56);
+    floorGeo.rotateX(-Math.PI / 2);
+    const floor = new THREE.Mesh(
+      floorGeo,
+      new THREE.MeshStandardMaterial({
+        map: getCyberFloorTex(),
+        roughness: 0.16,
+        metalness: 0.68,
+        envMapIntensity: 1.45
+      })
+    );
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // Hexagonal dark-glass turntable plinth with pulsing cyan/magenta rings
+    const pulseMats = addTurntablePlinth(0x0c091d, 0x38bdf8, 0x00e5ff, 0xf43f5e, 6);
+
+    // Glowing overhead neon rib arches spanning the bay
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x111322, metalness: 0.8, roughness: 0.25 });
+    const cyanGlow = new THREE.MeshBasicMaterial({ color: 0x00e5ff });
+    const magGlow = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+    const vioGlow = new THREE.MeshBasicMaterial({ color: 0xa855f7 });
+    const archCols = [cyanGlow, vioGlow, magGlow, cyanGlow, vioGlow];
+
+    [-8.4, -4.2, 0, 4.2, 8.4].forEach((az, idx) => {
+      const archGrp = new THREE.Group();
+      archGrp.position.set(0, 0, az);
+      const outer = new THREE.Mesh(new THREE.TorusGeometry(7.8, 0.24, 6, 20, Math.PI), frameMat);
+      const neon = new THREE.Mesh(new THREE.TorusGeometry(7.52, 0.08, 6, 20, Math.PI), archCols[idx]);
+      archGrp.add(outer, neon);
+      scene.add(archGrp);
+    });
+
+    // Vertical holographic neon totems & distant cyber skyline ring
+    const totemGeo = new THREE.BoxGeometry(0.18, 5.4, 0.18);
+    const totems = [];
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * TAU + 0.39;
+      const r = 11.8;
+      const tMat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0x00e5ff : 0xf43f5e,
+        transparent: true,
+        opacity: 0.85
+      });
+      const totem = new THREE.Mesh(totemGeo, tMat);
+      totem.position.set(Math.cos(ang) * r, 2.8, Math.sin(ang) * r);
+      scene.add(totem);
+      totems.push({ mat: tMat, phase: i * 0.8 });
+    }
+
+    const skyMat = (typeof SharedAssets !== 'undefined' && SharedAssets.mat && SharedAssets.mat.skyline)
+      ? SharedAssets.mat.skyline
+      : new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 });
+
+    const towerCount = isLowEndActive() ? 10 : 16;
+    for (let i = 0; i < towerCount; i++) {
+      const ang = (i / towerCount) * TAU;
+      const dist = 24 + (i % 3) * 4;
+      const h = 14 + ((i * 11) % 20);
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(4.5, h, 4.5), skyMat);
+      tower.position.set(Math.cos(ang) * dist, h * 0.5 - 3, Math.sin(ang) * dist);
+      tower.lookAt(0, h * 0.5 - 3, 0);
+      scene.add(tower);
+    }
+
+    showroomAnim = { type: 'cyber', pulseMats, totems };
+  }
+
+  function buildSunsetRooftop(allowShadow) {
+    scene.background = new THREE.Color(0x2d1c59);
+    scene.fog = new THREE.Fog(0x7c3626, 22, 68);
+    renderer.toneMappingExposure = 1.08;
+
+    const hemi = new THREE.HemisphereLight(0xfdba74, 0x312e81, 0.98);
+    const sun = new THREE.DirectionalLight(0xffd7a1, 1.55);
+    sun.position.set(9.5, 7.2, -7.5);
+    configureKeyShadow(sun, allowShadow);
+    const skyFill = new THREE.DirectionalLight(0x818cf8, 0.58);
+    skyFill.position.set(-7.5, 6.0, 6.5);
+    scene.add(hemi, sun, skyFill);
+
+    // Golden-hour sky dome
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(72, 24, 16),
+      new THREE.MeshBasicMaterial({ map: getSunsetSkyTex(), side: THREE.BackSide, fog: false, depthWrite: false })
+    );
+    scene.add(skyDome);
+
+    // Concrete rooftop pad
+    const roofPad = new THREE.Mesh(
+      new THREE.BoxGeometry(30, 1.2, 30),
+      new THREE.MeshStandardMaterial({ map: getRooftopFloorTex(), roughness: 0.78, metalness: 0.06 })
+    );
+    roofPad.position.y = -0.60;
+    roofPad.receiveShadow = true;
+    scene.add(roofPad);
+
+    // Painted helipad ring & 'H' markings
+    const padMark = new THREE.Mesh(
+      new THREE.PlaneGeometry(11.6, 11.6),
+      new THREE.MeshBasicMaterial({ map: getHelipadMarkingsTex(), transparent: true, opacity: 0.92, depthWrite: false })
+    );
+    padMark.rotation.x = -Math.PI / 2;
+    padMark.position.y = 0.008;
+    scene.add(padMark);
+
+    // Low-profile brushed steel & tarmac turntable flush at y = +0.015
+    addTurntablePlinth(0x272a34, 0xf59e0b, 0xffb703, null, 48);
+
+    // Concrete rooftop safety parapet walls + corner aviation warning beacons
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x333742, roughness: 0.85, metalness: 0.1 });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.78, roughness: 0.25 });
+    const pEdge = 14.6;
+    [
+      [0, pEdge, 29.6, 0.7], [0, -pEdge, 29.6, 0.7],
+      [pEdge, 0, 0.7, 29.6], [-pEdge, 0, 0.7, 29.6]
+    ].forEach(([x, z, w, d]) => {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(w, 0.85, d), wallMat);
+      wall.position.set(x, 0.425, z);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), railMat);
+      rail.position.set(x, 1.05, z);
+      scene.add(wall, rail);
+    });
+
+    const beacons = [];
+    const postGeo = new THREE.CylinderGeometry(0.08, 0.10, 1.5, 8);
+    const orbGeo = new THREE.SphereGeometry(0.22, 10, 10);
+    [[-14.2, -14.2], [14.2, -14.2], [-14.2, 14.2], [14.2, 14.2]].forEach(([bx, bz], idx) => {
+      const post = new THREE.Mesh(postGeo, railMat);
+      post.position.set(bx, 1.1, bz);
+      const bMat = new THREE.MeshBasicMaterial({ color: 0xff5500 });
+      const orb = new THREE.Mesh(orbGeo, bMat);
+      orb.position.set(bx, 1.95, bz);
+      scene.add(post, orb);
+      beacons.push({ mesh: orb, phase: idx * 1.4 });
+    });
+
+    // Distant twilight city silhouette towers surrounding the skyscraper
+    const towerMat = new THREE.MeshStandardMaterial({ color: 0x1b1528, roughness: 0.75, metalness: 0.2 });
+    const winMat = new THREE.MeshBasicMaterial({ color: 0xfdba74 });
+    const count = isLowEndActive() ? 12 : 18;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * TAU + 0.15;
+      const dist = 28 + (i % 3) * 7;
+      const h = 16 + ((i * 13) % 24);
+      const w = 4.5 + (i % 3) * 2.2;
+      const tx = Math.cos(ang) * dist;
+      const tz = Math.sin(ang) * dist;
+      const bld = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), towerMat);
+      bld.position.set(tx, h * 0.5 - 14, tz);
+      bld.lookAt(0, h * 0.5 - 14, 0);
+      scene.add(bld);
+
+      // Rooftop beacon / warm penthouse window band
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, 0.28, w * 0.82), winMat);
+      crown.position.set(tx, h - 14.6, tz);
+      scene.add(crown);
+    }
+
+    showroomAnim = { type: 'rooftop', beacons };
+  }
+
+  function buildObsidianPitBay(allowShadow) {
+    scene.background = new THREE.Color(0x0c0608);
+    scene.fog = new THREE.Fog(0x190908, 13, 38);
+    renderer.toneMappingExposure = 1.15;
+
+    const hemi = new THREE.HemisphereLight(0xfdba74, 0x431407, 0.88);
+    const key = new THREE.DirectionalLight(0xfff1d6, 1.48);
+    key.position.set(5.5, 9.8, 5.5);
+    configureKeyShadow(key, allowShadow);
+    const magmaRimL = new THREE.DirectionalLight(0xff5500, 1.15);
+    magmaRimL.position.set(-7.5, 3.0, -5.5);
+    const steelRimR = new THREE.DirectionalLight(0xf59e0b, 0.72);
+    steelRimR.position.set(7.5, 4.5, -6.0);
+    scene.add(hemi, key, magmaRimL, steelRimR);
+
+    // Dark basalt & glowing recessed magma-grate floor
+    const obsTex = getObsidianFloorSet();
+    const floorGeo = new THREE.PlaneGeometry(48, 48);
+    floorGeo.rotateX(-Math.PI / 2);
+    const floorMat = new THREE.MeshStandardMaterial({
+      map: obsTex.map,
+      emissiveMap: obsTex.emissiveMap,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 1.05,
+      roughness: 0.34,
+      metalness: 0.58,
+      envMapIntensity: 1.25
+    });
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // Heavy octagonal titanium/basalt pit turntable with molten orange rings
+    const pulseMats = addTurntablePlinth(0x161114, 0xd97706, 0xff6b00, 0xfef08a, 8);
+
+    // Industrial steel gantry trusses & angled hydraulic pit columns
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x1e191e, metalness: 0.76, roughness: 0.32 });
+    const emberMat = new THREE.MeshBasicMaterial({ color: 0xff7300 });
+    const lampMat = new THREE.MeshBasicMaterial({ color: 0xfff3d6 });
+
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * TAU + 0.39;
+      const r = 12.2;
+      const colGrp = new THREE.Group();
+      colGrp.position.set(Math.cos(ang) * r, 0, Math.sin(ang) * r);
+      colGrp.lookAt(0, 0, 0);
+
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 8.6, 1.1), steelMat);
+      pillar.position.y = 4.3;
+      const brace = new THREE.Mesh(new THREE.BoxGeometry(0.42, 4.5, 0.42), steelMat);
+      brace.position.set(0, 6.4, 1.25);
+      brace.rotation.x = 0.52;
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.24, 5.4, 0.12), emberMat);
+      vent.position.set(0, 3.2, 0.58);
+      colGrp.add(pillar, brace, vent);
+      scene.add(colGrp);
+    }
+
+    // Overhead industrial steel lighting truss + warm halogen bay fixtures
+    [-3.2, 3.2].forEach(sx => {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 16), steelMat);
+      beam.position.set(sx, 5.8, 0);
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 9.6), lampMat);
+      lamp.position.set(sx, 5.54, 0);
+      scene.add(beam, lamp);
+    });
+
+    // Background volcanic magma ring wall glow
+    const trenchMat = new THREE.MeshBasicMaterial({ color: 0xea580c, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
+    const trench = new THREE.Mesh(new THREE.RingGeometry(12.6, 14.8, 32), trenchMat);
+    trench.rotation.x = -Math.PI / 2;
+    trench.position.y = 0.012;
+    scene.add(trench);
+
+    // Rising volcanic embers around the pit bay
+    const emberTex = (typeof SharedAssets !== 'undefined' && SharedAssets.tex && SharedAssets.tex.ember) || null;
+    const eCount = isLowEndActive() ? 40 : 95;
+    const ePos = new Float32Array(eCount * 3);
+    const eSpeed = new Float32Array(eCount);
+    const rng = makeRng(3191);
+    for (let i = 0; i < eCount; i++) {
+      const a = rng() * TAU;
+      const rad = 3.8 + rng() * 11.5;
+      ePos[i * 3] = Math.cos(a) * rad;
+      ePos[i * 3 + 1] = rng() * 7.5;
+      ePos[i * 3 + 2] = Math.sin(a) * rad;
+      eSpeed[i] = 0.55 + rng() * 1.15;
+    }
+    const eGeo = new THREE.BufferGeometry();
+    eGeo.setAttribute('position', new THREE.BufferAttribute(ePos, 3));
+    const eMat = new THREE.PointsMaterial({
+      map: emberTex,
+      color: 0xff9a3c,
+      size: 0.28,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const embers = new THREE.Points(eGeo, eMat);
+    scene.add(embers);
+
+    showroomAnim = {
+      type: 'obsidian',
+      floorMat,
+      trenchMat,
+      pulseMats,
+      embers: { points: embers, pos: ePos, speed: eSpeed, count: eCount, time: 0 }
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // 5. MAIN SHOWROOM APPLICATION & PER-FRAME ANIMATION
+  // -------------------------------------------------------------------------
+  function applyShowroomTheme(themeId) {
+    const id = SHOWROOMS.some(s => s.id === themeId) ? themeId : 'default';
+    document.body.classList.toggle('cos-room-studio', id === 'studio');
+
+    // Sync car contact shadow opacity (softer on bright White Studio, deeper on dark bays)
+    const carShadow = App.garageCarMesh && App.garageCarMesh.userData && App.garageCarMesh.userData.contactShadow;
+    if (carShadow && carShadow.material) {
+      carShadow.material.opacity = id === 'studio' ? 0.56 : 0.84;
+    }
+
+    if (id === 'default') {
+      showroomAnim = null;
+      return;
+    }
+
+    clearNonCarGarageObjects();
+
+    // Replace PMREM reflection environment with the chosen showroom's reflections
+    if (App.envRT) {
+      App.envRT.dispose();
+      App.envRT = null;
+    }
+    App.envRT = createShowroomEnvRT(id);
+    scene.environment = App.envRT ? App.envRT.texture : null;
+
+    const allowShadow = !isLowEndActive() && SAVE.settings.graphics !== 'low';
+
+    if (id === 'studio') buildWhiteStudio(allowShadow);
+    else if (id === 'cyber') buildCyberDeck(allowShadow);
+    else if (id === 'rooftop') buildSunsetRooftop(allowShadow);
+    else if (id === 'obsidian') buildObsidianPitBay(allowShadow);
+
+    // Ensure showroom textures obey LEPM anisotropy cap & no shadow casting when LEPM is active
+    if (isLowEndActive()) {
+      scene.traverse(obj => {
+        if (obj.isLight) obj.castShadow = false;
+        if (!obj.isMesh || obj === App.garageCarMesh) return;
+        obj.castShadow = false;
+        obj.receiveShadow = false;
+      });
+    }
+
+    // Re-apply Exotic Paint Finish so Chrome/Carbon/Chameleon immediately reflect the new room
+    if (App.garageCarMesh && App.garageCarMesh.userData && App.garageCarMesh.userData.apexFinishId) {
+      COS.applyPaintFinishToVehicle(
+        App.garageCarMesh,
+        App.garageCarMesh.userData.apexFinishId,
+        App.garageCarMesh.userData.apexFinishCust,
+        true
+      );
+    }
+  }
+
+  function updateShowroomAnimation(dt) {
+    if (!showroomAnim || App.mode !== 'garage') return;
+    const safeDt = Math.min(0.05, Math.max(0.0001, dt || 0.016));
+    const t = performance.now() * 0.001;
+
+    if (showroomAnim.type === 'cyber') {
+      const p = showroomAnim.pulseMats;
+      if (p[0]) p[0].opacity = 0.62 + Math.sin(t * 2.6) * 0.20;
+      if (p[1]) p[1].opacity = 0.48 + Math.cos(t * 2.6) * 0.18;
+      const totems = showroomAnim.totems;
+      for (let i = 0; i < totems.length; i++) {
+        totems[i].mat.opacity = 0.58 + Math.sin(t * 2.2 + totems[i].phase) * 0.30;
+      }
+    } else if (showroomAnim.type === 'rooftop') {
+      const b = showroomAnim.beacons;
+      for (let i = 0; i < b.length; i++) {
+        b[i].mesh.visible = Math.sin(t * 3.2 + b[i].phase) > -0.15;
+      }
+    } else if (showroomAnim.type === 'obsidian') {
+      if (showroomAnim.floorMat) {
+        showroomAnim.floorMat.emissiveIntensity = 0.95 + Math.sin(t * 2.1) * 0.25;
+      }
+      if (showroomAnim.trenchMat) {
+        showroomAnim.trenchMat.opacity = 0.48 + Math.sin(t * 2.1 + 0.7) * 0.18;
+      }
+      const p = showroomAnim.pulseMats;
+      if (p[0]) p[0].opacity = 0.66 + Math.sin(t * 2.4) * 0.16;
+
+      const em = showroomAnim.embers;
+      if (em) {
+        em.time += safeDt;
+        for (let i = 0; i < em.count; i++) {
+          const idx = i * 3;
+          em.pos[idx] += Math.sin(em.time * 1.1 + i) * 0.22 * safeDt;
+          em.pos[idx + 1] += em.speed[i] * safeDt;
+          em.pos[idx + 2] += Math.cos(em.time * 0.9 + i * 0.7) * 0.22 * safeDt;
+          if (em.pos[idx + 1] > 7.8) {
+            em.pos[idx + 1] = 0.05;
+          }
+        }
+        em.points.geometry.attributes.position.needsUpdate = true;
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 6. LIFECYCLE HOOKS (GARAGE BUILD, VEHICLE LOAD, RACE START, ANIMATION)
+  // -------------------------------------------------------------------------
+  if (typeof App.buildGarageScene === 'function' && !App.buildGarageScene.__apexCosP3AWrapped) {
+    const origBuildGarage = App.buildGarageScene;
+    const wrappedBuildGarage = function () {
+      const res = origBuildGarage.apply(this, arguments);
+      applyShowroomTheme(getEffectiveShowroomId());
+      return res;
+    };
+    wrappedBuildGarage.__apexCosP3AWrapped = true;
+    App.buildGarageScene = wrappedBuildGarage;
+  }
+
+  // Keep studio shadow softness synced when switching cars inside White Studio
+  if (typeof App.loadGarageVehicle === 'function' && !App.loadGarageVehicle.__apexCosP3AWrapped) {
+    const origLoadCar = App.loadGarageVehicle;
+    const wrappedLoadCar = function () {
+      const res = origLoadCar.apply(this, arguments);
+      const carShadow = this.garageCarMesh && this.garageCarMesh.userData && this.garageCarMesh.userData.contactShadow;
+      if (carShadow && carShadow.material) {
+        carShadow.material.opacity = getEffectiveShowroomId() === 'studio' ? 0.56 : 0.84;
+      }
+      return res;
+    };
+    wrappedLoadCar.__apexCosP3AWrapped = true;
+    App.loadGarageVehicle = wrappedLoadCar;
+  }
+
+  if (typeof App.startRace === 'function' && !App.startRace.__apexCosP3AWrapped) {
+    const origStartRace = App.startRace;
+    const wrappedStartRace = function () {
+      showroomAnim = null;
+      document.body.classList.remove('cos-room-studio');
+      return origStartRace.apply(this, arguments);
+    };
+    wrappedStartRace.__apexCosP3AWrapped = true;
+    App.startRace = wrappedStartRace;
+  }
+
+  if (typeof App.updateCameraAndHUD === 'function' && !App.updateCameraAndHUD.__apexCosP3AWrapped) {
+    const origUpdateCam = App.updateCameraAndHUD;
+    const wrappedUpdateCam = function (alpha, frameDt) {
+      const res = origUpdateCam.apply(this, arguments);
+      if (this.mode === 'garage') {
+        updateShowroomAnimation(frameDt);
+      }
+      return res;
+    };
+    wrappedUpdateCam.__apexCosP3AWrapped = true;
+    App.updateCameraAndHUD = wrappedUpdateCam;
+  }
+
+  // Expose Showroom Engine API for Phase 3 — Part 2 (Section 31B UI)
+  COS.showrooms = {
+    SHOWROOMS,
+    getShowroomDef,
+    getOwnedShowroomId,
+    getEffectiveShowroomId,
+    previewShowroom(id) {
+      COS.preview.showroom = id;
+      if (App.mode === 'garage') App.buildGarageScene();
+    },
+    equipShowroom(id) {
+      const store = COS.ensureSave();
+      if (!store.showrooms.includes(id)) return false;
+      store.activeShowroom = id;
+      COS.preview.showroom = null;
+      if (typeof persistSave === 'function') persistSave();
+      if (App.mode === 'garage') App.buildGarageScene();
+      return true;
+    },
+    revertPreview() {
+      if (!COS.preview.showroom) return;
+      COS.preview.showroom = null;
+      if (App.mode === 'garage') App.buildGarageScene();
+    }
+  };
+
+  // Apply saved showroom immediately if Garage is already booted
+  if (App.mode === 'garage' && App.garageCarMesh) {
+    const savedRoom = getOwnedShowroomId();
+    if (savedRoom !== 'default') {
+      App.buildGarageScene();
+    }
+  }
+
+  console.info('[ApexCosmetics] Part 3A/3 (3D Showroom Themes Engine) installed.');
+})();
+    /* =========================================================================
+31B. ENDGAME COSMETICS — PART 3B/3: GARAGE SHOWROOM SUB-TAB UI, 9/9 AWARD
+     PRESTIGE LOCK & CINEMATIC CAMERA ORBIT POLISH
+     - Registers the "Showroom" sub-tab inside Garage → Customise
+     - Works even while previewing unowned cars (Showrooms are account-wide)
+     - Live Try-Before-You-Buy preview + safe revert on Back / Escape / Exit
+     - 9/9 Achievements prestige lock on Obsidian Pit Bay (+ Awards shortcut)
+     - Interruptible Wide-View / Car-View camera framing & gentle showcase pan
+     - Full keyboard navigation (Tab, Enter/Space, focus preservation)
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (typeof App === 'undefined' || typeof SAVE === 'undefined') {
+    console.warn('[ApexCosmetics P3B] Paste right before the final closing })(); of the main <script>.');
+    return;
+  }
+
+  const COS = window.__ApexCosmetics;
+  if (!COS || !COS.showrooms) {
+    console.warn('[ApexCosmetics P3B] Sections 29 and 31A must be pasted above Section 31B.');
+    return;
+  }
+  if (window.__apexCosmeticsPart3BInstalled) return;
+  window.__apexCosmeticsPart3BInstalled = true;
+
+  const SH = COS.showrooms;
+
+  // -------------------------------------------------------------------------
+  // 1. STYLES (SHOWROOM SUB-TAB, PRESTIGE CROWN CARD & CAMERA BAR)
+  // -------------------------------------------------------------------------
+  if (!document.getElementById('apex-cosmetics-showroom-ui-style')) {
+    const style = document.createElement('style');
+    style.id = 'apex-cosmetics-showroom-ui-style';
+    style.textContent = `
+      .cos-subtab {
+        white-space: nowrap;
+      }
+      .cos-room-cam-bar {
+        display: flex;
+        gap: 6px;
+        margin-bottom: 7px;
+      }
+      .cos-room-cam-bar .btn {
+        flex: 1;
+        padding: 6px 8px;
+        font-size: 10px;
+      }
+      .cos-chip.cos-room-prestige {
+        grid-column: span 2;
+        padding: 7px 9px;
+        border-color: rgba(255, 115, 0, 0.36);
+        background: linear-gradient(135deg, rgba(28, 18, 20, 0.72), rgba(234, 88, 12, 0.12));
+      }
+      .cos-chip.cos-room-prestige:hover {
+        border-color: rgba(255, 183, 3, 0.72);
+      }
+      .cos-chip.cos-room-prestige.equipped {
+        border-color: var(--cyan);
+        background: linear-gradient(135deg, rgba(0, 229, 255, 0.16), rgba(234, 88, 12, 0.18));
+      }
+      .cos-chip.cos-room-prestige.previewing {
+        border-color: var(--amber);
+        background: linear-gradient(135deg, rgba(255, 183, 3, 0.18), rgba(234, 88, 12, 0.18));
+      }
+      .cos-room-badge {
+        display: inline-block;
+        padding: 1px 6px;
+        border-radius: 99px;
+        font-size: 9px;
+        font-weight: 900;
+        letter-spacing: 0.04em;
+        background: rgba(255, 183, 3, 0.2);
+        color: var(--amber);
+        flex-shrink: 0;
+      }
+      .cos-room-badge.locked {
+        background: rgba(230, 57, 70, 0.22);
+        color: #fda4af;
+      }
+      .cos-room-badge.done {
+        background: rgba(34, 197, 94, 0.22);
+        color: var(--green);
+      }
+      .cos-room-footer {
+        margin-top: 7px;
+        font-size: 9px;
+        color: var(--text-dim);
+        text-align: center;
+        letter-spacing: 0.03em;
+      }
+    `;
+    document.head?.appendChild(style);
+  }
+
+  // -------------------------------------------------------------------------
+  // 2. CINEMATIC INTERRUPTIBLE CAMERA FRAMING & SHOWCASE ORBIT POLISH
+  // -------------------------------------------------------------------------
+  const ROOM_CAM = {
+    wideMode: false,
+    easingPitch: false,
+    targetPitch: 0.30,
+    showcaseSpin: 0,
+    lastRenderedRoom: 'default'
+  };
+
+  function setRoomCameraFraming(wide, gentleSpin = false) {
+    if (App.mode !== 'garage') return;
+    ROOM_CAM.wideMode = !!wide;
+    App.garageTargetZoom = wide ? 7.8 : 6.1;
+    ROOM_CAM.targetPitch = wide ? 0.31 : 0.26;
+    ROOM_CAM.easingPitch = true;
+    if (gentleSpin && !App.garageDragging) {
+      ROOM_CAM.showcaseSpin = 0.0085;
+    }
+  }
+
+  function stopRoomCameraAssist() {
+    ROOM_CAM.easingPitch = false;
+    ROOM_CAM.showcaseSpin = 0;
+  }
+
+  // Yield immediately whenever the player drags or scrolls the 3D viewport
+  const gameCanvasEl = document.getElementById('game-canvas');
+  if (gameCanvasEl) {
+    gameCanvasEl.addEventListener('pointerdown', () => {
+      if (App.mode === 'garage') stopRoomCameraAssist();
+    }, { passive: true });
+    gameCanvasEl.addEventListener('wheel', () => {
+      if (App.mode === 'garage') {
+        stopRoomCameraAssist();
+        ROOM_CAM.wideMode = App.garageTargetZoom >= 7.0;
+      }
+    }, { passive: true });
+  }
+
+  if (typeof App.updateCameraAndHUD === 'function' && !App.updateCameraAndHUD.__apexCosP3BWrapped) {
+    const origUpdateCam = App.updateCameraAndHUD;
+    const wrappedUpdateCam = function (alpha, frameDt) {
+      if (this.mode === 'garage') {
+        if (this.garageDragging) {
+          stopRoomCameraAssist();
+        } else {
+          const dt = Math.min(0.05, Math.max(0.0001, frameDt || 0.016));
+          if (ROOM_CAM.easingPitch) {
+            const diff = ROOM_CAM.targetPitch - this.garagePitch;
+            if (Math.abs(diff) < 0.004) {
+              this.garagePitch = ROOM_CAM.targetPitch;
+              ROOM_CAM.easingPitch = false;
+            } else {
+              this.garagePitch += diff * (1 - Math.exp(-6.5 * dt));
+            }
+          }
+          if (ROOM_CAM.showcaseSpin > 0.0004) {
+            this.garageOrbitAngle += ROOM_CAM.showcaseSpin * (dt * 60);
+            ROOM_CAM.showcaseSpin *= Math.exp(-2.4 * dt);
+          } else {
+            ROOM_CAM.showcaseSpin = 0;
+          }
+        }
+      } else {
+        stopRoomCameraAssist();
+      }
+      return origUpdateCam.apply(this, arguments);
+    };
+    wrappedUpdateCam.__apexCosP3BWrapped = true;
+    App.updateCameraAndHUD = wrappedUpdateCam;
+  }
+
+  // Track which showroom is physically built in the 3D scene so Back/Escape always reverts cleanly
+  if (typeof App.buildGarageScene === 'function' && !App.buildGarageScene.__apexCosP3BWrapped) {
+    const origBuildGarage = App.buildGarageScene;
+    const wrappedBuildGarage = function () {
+      const res = origBuildGarage.apply(this, arguments);
+      ROOM_CAM.lastRenderedRoom = SH.getEffectiveShowroomId();
+      return res;
+    };
+    wrappedBuildGarage.__apexCosP3BWrapped = true;
+    App.buildGarageScene = wrappedBuildGarage;
+  }
+
+  // Guarantee unowned showroom previews never leak onto the Main Menu (even after Section 29's Back handler)
+  if (typeof App.showScreen === 'function' && !App.showScreen.__apexCosP3BWrapped) {
+    const origShowScreen = App.showScreen;
+    const wrappedShowScreen = function (id) {
+      if (id !== 'screen-garage') {
+        if (ROOM_CAM.wideMode) {
+          ROOM_CAM.wideMode = false;
+          if (this.mode === 'garage') this.garageTargetZoom = 6.1;
+        }
+        stopRoomCameraAssist();
+      }
+      const res = origShowScreen.apply(this, arguments);
+      if (id !== 'screen-garage' && id !== 'screen-hud' && this.mode === 'garage') {
+        const ownedRoom = SH.getOwnedShowroomId();
+        if (COS.preview.showroom || ROOM_CAM.lastRenderedRoom !== ownedRoom) {
+          COS.preview.showroom = null;
+          this.buildGarageScene();
+        }
+      }
+      return res;
+    };
+    wrappedShowScreen.__apexCosP3BWrapped = true;
+    App.showScreen = wrappedShowScreen;
+  }
+
+  // Restore standard car framing when switching away from the Showroom sub-tab
+  COS.onClearPreviewHooks.push(() => {
+    stopRoomCameraAssist();
+    if (COS.activeSubTab !== 'showroom' && ROOM_CAM.wideMode && App.mode === 'garage') {
+      ROOM_CAM.wideMode = false;
+      App.garageTargetZoom = 6.1;
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // 3. FOCUS-PRESERVING RE-RENDER HELPER FOR KEYBOARD NAVIGATION
+  // -------------------------------------------------------------------------
+  function renderGarageKeepingFocus(focusSelector) {
+    App.renderGarage();
+    if (focusSelector) {
+      const target = document.querySelector(focusSelector);
+      if (target && typeof target.focus === 'function') {
+        target.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. REGISTER "SHOWROOM" SUB-TAB IN GARAGE → CUSTOMISE
+  // -------------------------------------------------------------------------
+  COS.registerTab({
+    id: 'showroom',
+    label: 'Showroom',
+    order: 3,
+    render(container) {
+      const store = COS.ensureSave();
+      const ownedRoomId = SH.getOwnedShowroomId();
+      const achProg = COS.getAchievementProgress();
+
+      // Camera Framing Controls (Wide Room View vs. Close Car View + Reset)
+      const camBar = document.createElement('div');
+      camBar.className = 'cos-room-cam-bar';
+
+      const viewToggleBtn = document.createElement('button');
+      viewToggleBtn.type = 'button';
+      viewToggleBtn.className = `btn btn-sm ${ROOM_CAM.wideMode ? 'btn-cyan' : ''}`;
+      viewToggleBtn.textContent = ROOM_CAM.wideMode ? '🔍 Car Focus' : '🔭 Wide Room View';
+      viewToggleBtn.onclick = () => {
+        if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+        setRoomCameraFraming(!ROOM_CAM.wideMode, false);
+        renderGarageKeepingFocus(null);
+      };
+
+      const resetCamBtn = document.createElement('button');
+      resetCamBtn.type = 'button';
+      resetCamBtn.className = 'btn btn-sm';
+      resetCamBtn.textContent = '↺ Reset Orbit';
+      resetCamBtn.onclick = () => {
+        if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+        ROOM_CAM.wideMode = false;
+        stopRoomCameraAssist();
+        if (typeof App.resetGarageCamera === 'function') App.resetGarageCamera();
+        renderGarageKeepingFocus(null);
+      };
+
+      camBar.append(viewToggleBtn, resetCamBtn);
+      container.appendChild(camBar);
+
+      // Section Header
+      const hdr = document.createElement('div');
+      hdr.className = 'cos-section-hdr';
+      hdr.style.marginTop = '2px';
+      hdr.innerHTML = '<span>3D Garage Environments</span><span style="font-size:9px;color:var(--text-dim);">GLOBAL THEME</span>';
+      container.appendChild(hdr);
+
+      // Showroom Theme Grid
+      const grid = document.createElement('div');
+      grid.className = 'cos-grid';
+
+      SH.SHOWROOMS.forEach(room => {
+        const isOwned = store.showrooms.includes(room.id);
+        const isPreview = COS.preview.showroom === room.id;
+        const isEquipped = ownedRoomId === room.id && !COS.preview.showroom;
+        const reqInfo = COS.checkRequirement(room.req);
+        const lockedByReq = !isOwned && !reqInfo.met;
+        const isPrestige = room.req === 'ach_all';
+
+        const chip = document.createElement('div');
+        chip.className = 'cos-chip' +
+          (isPrestige ? ' cos-room-prestige' : '') +
+          (isEquipped ? ' equipped' : '') +
+          (isPreview ? ' previewing' : '') +
+          (lockedByReq ? ' prestige-locked' : '');
+        chip.tabIndex = 0;
+        chip.setAttribute('role', 'button');
+        chip.dataset.cosRoomId = room.id;
+
+        let subTxt = 'OWNED';
+        if (isEquipped) subTxt = 'ACTIVE';
+        else if (isPreview) subTxt = 'PREVIEWING';
+        else if (lockedByReq) subTxt = `🔒 ${reqInfo.shortLabel}`;
+        else if (!isOwned) subTxt = `${room.price.toLocaleString()} CR`;
+
+        const prestigeBadge = isPrestige
+          ? `<span class="cos-room-badge mono ${isOwned ? 'done' : (reqInfo.met ? '' : 'locked')}">${isOwned ? '★ MASTER' : `🏆 ${achProg.done}/${achProg.total}`}</span>`
+          : '';
+
+        chip.innerHTML = `
+          <span class="cos-orb" style="background:${room.swatchCss};"></span>
+          <div class="cos-chip-meta">
+            <div class="cos-chip-name">${room.name}</div>
+            <div class="cos-chip-sub mono">${subTxt}</div>
+          </div>
+          ${prestigeBadge}
+        `;
+
+        const activate = (fromKeyboard) => {
+          if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+          const sel = fromKeyboard ? `.cos-chip[data-cos-room-id="${room.id}"]` : null;
+
+          if (isOwned) {
+            if (!isEquipped) {
+              SH.equipShowroom(room.id);
+              setRoomCameraFraming(true, true);
+              if (typeof showToast === 'function') showToast(`Showroom: ${room.name}`);
+            } else {
+              setRoomCameraFraming(true, true);
+            }
+          } else {
+            SH.previewShowroom(room.id);
+            setRoomCameraFraming(true, true);
+          }
+
+          renderGarageKeepingFocus(sel);
+        };
+
+        chip.onclick = () => activate(false);
+        chip.onkeydown = e => {
+          if (e.code === 'Enter' || e.code === 'Space') {
+            e.preventDefault();
+            e.stopPropagation();
+            activate(true);
+          }
+        };
+
+        grid.appendChild(chip);
+      });
+
+      container.appendChild(grid);
+
+      // Live Try-Before-You-Buy & 9/9 Achievement Prestige Card
+      if (COS.preview.showroom) {
+        const room = SH.getShowroomDef(COS.preview.showroom);
+        if (room && !store.showrooms.includes(room.id)) {
+          const reqInfo = COS.checkRequirement(room.req);
+          const box = document.createElement('div');
+          box.className = 'cos-buy-box' + (!reqInfo.met ? ' locked-box' : '');
+
+          const titleEl = document.createElement('div');
+          titleEl.className = 'cos-buy-title';
+          titleEl.innerHTML = `<span>${reqInfo.met ? 'LIVE PREVIEW' : 'PRESTIGE LOCKED'}: ${room.name.toUpperCase()}</span><span class="mono">${room.price.toLocaleString()} CR</span>`;
+
+          const descEl = document.createElement('div');
+          descEl.className = 'cos-buy-desc';
+          descEl.textContent = reqInfo.met
+            ? `${room.desc} Applies to both the 3D Garage and Main Menu backdrop.`
+            : `${reqInfo.detail}. Exploring live on turntable — unlock all Awards to purchase.`;
+
+          const actions = document.createElement('div');
+          actions.className = 'cos-buy-actions';
+
+          const buyBtn = document.createElement('button');
+          buyBtn.type = 'button';
+          buyBtn.className = 'btn btn-sm btn-amber';
+          buyBtn.style.flex = '1';
+
+          if (!reqInfo.met) {
+            buyBtn.textContent = `🔒 ${reqInfo.shortLabel}`;
+            buyBtn.disabled = true;
+          } else if (SAVE.credits < room.price) {
+            buyBtn.textContent = `NEED ${room.price.toLocaleString()} CR`;
+            buyBtn.disabled = true;
+          } else {
+            buyBtn.textContent = `BUY (${room.price.toLocaleString()} CR)`;
+            buyBtn.onclick = () => {
+              if (SAVE.credits < room.price) return;
+              if (!store.showrooms.includes(room.id)) {
+                SAVE.credits -= room.price;
+                store.showrooms.push(room.id);
+              }
+              SH.equipShowroom(room.id);
+              setRoomCameraFraming(true, true);
+              if (typeof AudioEngine !== 'undefined') AudioEngine.playTone?.(740, 0.28, 'triangle', 0.22, 1020);
+              if (typeof showToast === 'function') showToast(`Unlocked ${room.name}!`);
+              renderGarageKeepingFocus(`.cos-chip[data-cos-room-id="${room.id}"]`);
+            };
+          }
+
+          actions.appendChild(buyBtn);
+
+          // Convenient shortcut to Awards screen when Obsidian Pit Bay is locked
+          if (!reqInfo.met && room.req === 'ach_all') {
+            const awardsBtn = document.createElement('button');
+            awardsBtn.type = 'button';
+            awardsBtn.className = 'btn btn-sm btn-cyan';
+            awardsBtn.textContent = '🏆 Awards';
+            awardsBtn.onclick = () => {
+              if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+              SH.revertPreview();
+              if (typeof App.renderAchievements === 'function') App.renderAchievements();
+              App.showScreen('screen-achievements');
+            };
+            actions.appendChild(awardsBtn);
+          }
+
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'btn btn-sm';
+          cancelBtn.textContent = 'Cancel';
+          cancelBtn.onclick = () => {
+            if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+            SH.revertPreview();
+            renderGarageKeepingFocus(`.cos-chip[data-cos-room-id="${ownedRoomId}"]`);
+          };
+
+          actions.appendChild(cancelBtn);
+          box.append(titleEl, descEl, actions);
+          container.appendChild(box);
+        }
+      }
+
+      const footer = document.createElement('div');
+      footer.className = 'cos-room-footer';
+      footer.textContent = 'Drag to orbit • Scroll to zoom • Double-click to reset';
+      container.appendChild(footer);
+    }
+  });
+
+  // Refresh Garage immediately if it is already open
+  if (document.getElementById('screen-garage')?.classList.contains('active')) {
+    App.renderGarage();
+  }
+
+  console.info('[ApexCosmetics] Part 3B/3 (Garage Showroom Sub-Tab UI & Orbit Polish) installed.');
 })();
     
   })();
