@@ -21523,6 +21523,533 @@
   console.info('[ApexFix32] Audit bugfix patch installed cleanly.');
 
 })();
+    /* =========================================================================
+33. LOW-RISK VEHICLE CUSTOMISATION (V2.1): WINDOW TINT, CALIPERS, HEADLIGHTS
+    & TAILLIGHT LENS — Instant in-place updates • Zero extra meshes/draw calls
+    Paste after Section 32's `})();` and BEFORE the final `boot()` block.
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (
+    typeof THREE === 'undefined' ||
+    typeof App === 'undefined' ||
+    typeof VehicleFactory === 'undefined' ||
+    typeof SAVE === 'undefined'
+  ) {
+    console.warn('[ApexTrim33] Paste before the final `boot()` block inside the main <script>.');
+    return;
+  }
+  if (window.__apexTrim33Installed) return;
+  window.__apexTrim33Installed = true;
+
+  const WINDOW_TINTS = [
+    { id: 'stock',  name: 'Stock Smoked',  swatch: '#1e293b', color: null,      opacity: 0.86, mirror: false },
+    { id: 'limo',   name: 'Limo Black',    swatch: '#02040a', color: '#020306', opacity: 0.97, mirror: false },
+    { id: 'light',  name: 'Light Smoke',   swatch: '#64748b', color: '#1e293b', opacity: 0.56, mirror: false },
+    { id: 'cobalt', name: 'Cobalt Ice',    swatch: '#0284c7', color: '#082f49', opacity: 0.85, mirror: false },
+    { id: 'gold',   name: 'Solar Gold',    swatch: '#d97706', color: '#451a03', opacity: 0.83, mirror: false },
+    { id: 'ruby',   name: 'Ruby Tint',     swatch: '#b91c1c', color: '#450a0a', opacity: 0.84, mirror: false },
+    { id: 'mirror', name: 'Mirror Silver', swatch: 'linear-gradient(135deg,#f8fafc 0%,#64748b 100%)', color: '#cbd5e1', opacity: 0.92, mirror: true }
+  ];
+
+  const CALIPER_SWATCHES = [
+    { hex: '#e63946', name: 'Racing Red' },
+    { hex: '#ffb703', name: 'Track Yellow' },
+    { hex: '#00e5ff', name: 'Cryo Cyan' },
+    { hex: '#22c55e', name: 'Acid Green' },
+    { hex: '#f97316', name: 'Brembo Orange' },
+    { hex: '#a855f7', name: 'Ultraviolet' },
+    { hex: '#f8fafc', name: 'Ceramic Silver' },
+    { hex: '#1e293b', name: 'Stealth Black' }
+  ];
+
+  const HEADLIGHT_TINTS = [
+    { id: 'stock',   name: 'Ice White',   swatch: '#e0f2fe', head: 0xe0f2fe, drl: 0xbae6fd, drlCol: 0x00e5ff, beam: 0xe0f2fe },
+    { id: 'yellow',  name: 'GT Yellow',   swatch: '#fde047', head: 0xfef08a, drl: 0xfde047, drlCol: 0xffb703, beam: 0xfef08a },
+    { id: 'cyan',    name: 'Cyber Cyan',  swatch: '#00e5ff', head: 0x00e5ff, drl: 0x00e5ff, drlCol: 0x00e5ff, beam: 0x67e8f9 },
+    { id: 'crimson', name: 'Crimson',     swatch: '#e63946', head: 0xff3b4e, drl: 0xe63946, drlCol: 0xe63946, beam: 0xff4d5e },
+    { id: 'violet',  name: 'Violet',      swatch: '#a855f7', head: 0xc084fc, drl: 0xa855f7, drlCol: 0xa855f7, beam: 0xd8b4fe },
+    { id: 'emerald', name: 'Emerald',     swatch: '#10b981', head: 0x34d399, drl: 0x10b981, drlCol: 0x22c55e, beam: 0x6ee7b7 }
+  ];
+
+  const TAILLIGHT_LENSES = [
+    { id: 'stock',    name: 'Stock Red',   swatch: '#b91c1c', color: null,     emissive: null,     garageEmissive: null },
+    { id: 'smoked',   name: 'Smoked Dark', swatch: 'linear-gradient(135deg,#450a0a 0%,#111827 100%)', color: 0x1f070a, emissive: 0x991b1b, garageEmissive: 0.26 },
+    { id: 'blackout', name: 'Blackout',    swatch: '#090b10', color: 0x090b10, emissive: 0x6b0f14, garageEmissive: 0.08 },
+    { id: 'clear',    name: 'Euro Clear',  swatch: 'linear-gradient(135deg,#f8fafc 0%,#fda4af 100%)', color: 0xe2e8f0, emissive: 0x991b1b, garageEmissive: 0.16 }
+  ];
+
+  if (!document.getElementById('apex-trim33-style')) {
+    const style = document.createElement('style');
+    style.id = 'apex-trim33-style';
+    style.textContent = `
+      .trim33-hdr {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--text-dim);
+        margin-top: 8px;
+      }
+      .trim33-val {
+        font-size: 10px;
+        font-weight: 800;
+        color: var(--cyan);
+      }
+      .trim33-reset-row {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: 7px;
+      }
+      .trim33-reset-btn {
+        background: transparent;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: var(--text-dim);
+        border-radius: 7px;
+        padding: 3px 8px;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        cursor: pointer;
+        transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+      }
+      .trim33-reset-btn:hover {
+        color: #fff;
+        border-color: rgba(0, 229, 255, 0.55);
+        background: rgba(255, 255, 255, 0.08);
+      }
+      .trim33-reset-btn:focus-visible {
+        outline: 2px solid var(--cyan);
+        outline-offset: 2px;
+      }
+    `;
+    document.head?.appendChild(style);
+  }
+
+  function normStr(val) {
+    return typeof val === 'string' ? val.trim().toLowerCase() : '';
+  }
+
+  function getTintDef(id) {
+    const k = normStr(id);
+    return WINDOW_TINTS.find(t => t.id === k) || WINDOW_TINTS[0];
+  }
+
+  function getCaliperDef(hex) {
+    const k = normStr(hex);
+    return CALIPER_SWATCHES.find(c => c.hex.toLowerCase() === k) || CALIPER_SWATCHES[0];
+  }
+
+  function getHeadlightDef(id) {
+    const k = normStr(id);
+    return HEADLIGHT_TINTS.find(h => h.id === k) || HEADLIGHT_TINTS[0];
+  }
+
+  function getTaillightDef(id) {
+    const k = normStr(id);
+    return TAILLIGHT_LENSES.find(t => t.id === k) || TAILLIGHT_LENSES[0];
+  }
+
+  function isTrimCustomized(cust) {
+    if (!cust || typeof cust !== 'object') return false;
+    return (
+      getTintDef(cust.windowTint).id !== 'stock' ||
+      getCaliperDef(cust.caliperColor).hex !== '#e63946' ||
+      getHeadlightDef(cust.headlightTint).id !== 'stock' ||
+      getTaillightDef(cust.taillightTint).id !== 'stock'
+    );
+  }
+
+  // Capture exact material references & pristine baselines ONCE per built vehicle
+  function captureTrimTargets(root) {
+    if (!root || !root.userData) return null;
+    if (root.userData.__trim33Targets) return root.userData.__trim33Targets;
+
+    const ud = root.userData;
+    const targets = {
+      calipers: [],
+      glass: [],
+      heads: [],
+      drls: [],
+      beams: [],
+      brakes: []
+    };
+
+    // 1. Brake calipers (direct mesh children of each wheel pivot)
+    if (Array.isArray(ud.wheelMeshes)) {
+      const seen = new Set();
+      for (let i = 0; i < ud.wheelMeshes.length; i++) {
+        const pivot = ud.wheelMeshes[i] && ud.wheelMeshes[i].parent;
+        if (!pivot) continue;
+        for (let c = 0; c < pivot.children.length; c++) {
+          const ch = pivot.children[c];
+          if (ch.isMesh && ch.material && ch.material.isMeshStandardMaterial && !seen.has(ch.material)) {
+            const m = ch.material;
+            seen.add(m);
+            targets.calipers.push({
+              mat: m,
+              baseColor: m.color.getHex(),
+              baseMetal: m.metalness,
+              baseRough: m.roughness,
+              baseEnv: m.envMapIntensity
+            });
+          }
+        }
+      }
+    }
+
+    // 2. Canopy glass, Headlights & DRLs (inside bodyGroup)
+    if (ud.bodyGroup) {
+      const seen = new Set();
+      ud.bodyGroup.traverse(obj => {
+        if (!obj.isMesh || !obj.material || !obj.material.isMeshStandardMaterial || seen.has(obj.material)) return;
+        const m = obj.material;
+        seen.add(m);
+
+        if (m.transparent && !m.map) {
+          targets.glass.push({
+            mat: m,
+            baseColor: m.color.getHex(),
+            baseOpacity: m.opacity,
+            baseMetal: m.metalness,
+            baseRough: m.roughness,
+            baseEnv: m.envMapIntensity,
+            baseClearcoat: 'clearcoat' in m ? m.clearcoat : null
+          });
+          return;
+        }
+
+        if (!m.map && m.emissive && m !== ud.brakeMat) {
+          const eHex = m.emissive.getHex();
+          if (eHex === 0xe0f2fe) {
+            targets.heads.push({ mat: m, baseColor: m.color.getHex(), baseEmissive: eHex });
+          } else if (eHex === 0xbae6fd) {
+            targets.drls.push({ mat: m, baseColor: m.color.getHex(), baseEmissive: eHex });
+          }
+        }
+      });
+    }
+
+    // 3. Projected headlight cones & ground beams
+    if (ud.headlightCones) {
+      const seen = new Set();
+      ud.headlightCones.traverse(obj => {
+        if (obj.isMesh && obj.material && obj.material.color && !seen.has(obj.material)) {
+          seen.add(obj.material);
+          targets.beams.push({ mat: obj.material, baseColor: obj.material.color.getHex() });
+        }
+      });
+    }
+
+    // 4. Taillight / brake light bar lens
+    if (ud.brakeMat && ud.brakeMat.isMeshStandardMaterial) {
+      targets.brakes.push({
+        mat: ud.brakeMat,
+        baseColor: ud.brakeMat.color.getHex(),
+        baseEmissive: ud.brakeMat.emissive.getHex(),
+        baseEmissiveIntensity: ud.brakeMat.emissiveIntensity
+      });
+    }
+
+    ud.__trim33Targets = targets;
+    return targets;
+  }
+
+  // Apply or restore all 4 trim materials cleanly in place (zero geometry rebuild)
+  function applyVehicleDetails(root, carId, isGarage) {
+    const targets = captureTrimTargets(root);
+    if (!targets) return;
+
+    const cust = (SAVE.custom && SAVE.custom[carId]) || {};
+    const lepmRace = document.body.classList.contains('apex-lepm-active') && !isGarage;
+    const envBoost = isGarage ? 1.15 : 1.0;
+
+    const tint = getTintDef(cust.windowTint);
+    const cal = getCaliperDef(cust.caliperColor);
+    const hl = getHeadlightDef(cust.headlightTint);
+    const tl = getTaillightDef(cust.taillightTint);
+
+    // A. Brake Calipers (preserve Garage PMREM sheen even when LEPM is ON)
+    for (let i = 0; i < targets.calipers.length; i++) {
+      const m = targets.calipers[i].mat;
+      m.color.set(cal.hex);
+      m.metalness = lepmRace ? 0.24 : 0.58;
+      m.roughness = lepmRace ? 0.34 : 0.22;
+      m.envMapIntensity = lepmRace ? 0.0 : (1.35 * envBoost);
+      m.needsUpdate = true;
+    }
+
+    // B. Window Tint
+    for (let i = 0; i < targets.glass.length; i++) {
+      const t = targets.glass[i];
+      const m = t.mat;
+      if (tint.id === 'stock') {
+        m.color.setHex(t.baseColor);
+        m.opacity = t.baseOpacity;
+        m.metalness = lepmRace ? Math.min(0.24, t.baseMetal) : t.baseMetal;
+        m.roughness = t.baseRough;
+        m.envMapIntensity = lepmRace ? 0.0 : t.baseEnv;
+        if (t.baseClearcoat !== null && 'clearcoat' in m) m.clearcoat = t.baseClearcoat;
+      } else {
+        if (tint.color) m.color.set(tint.color);
+        m.opacity = tint.opacity;
+        if (tint.mirror) {
+          m.metalness = lepmRace ? 0.32 : 0.94;
+          m.roughness = lepmRace ? 0.16 : 0.04;
+          m.envMapIntensity = lepmRace ? 0.0 : (2.35 * envBoost);
+        } else {
+          m.metalness = lepmRace ? 0.22 : (t.baseClearcoat !== null ? 0.18 : 0.38);
+          m.roughness = lepmRace ? 0.18 : 0.06;
+          m.envMapIntensity = lepmRace ? 0.0 : t.baseEnv;
+        }
+      }
+      m.needsUpdate = true;
+    }
+
+    // C. Headlights, DRLs & Beams
+    for (let i = 0; i < targets.heads.length; i++) {
+      const t = targets.heads[i];
+      if (hl.id === 'stock') {
+        t.mat.color.setHex(t.baseColor);
+        t.mat.emissive.setHex(t.baseEmissive);
+      } else {
+        t.mat.color.setHex(hl.head);
+        t.mat.emissive.setHex(hl.head);
+      }
+      t.mat.needsUpdate = true;
+    }
+    for (let i = 0; i < targets.drls.length; i++) {
+      const t = targets.drls[i];
+      if (hl.id === 'stock') {
+        t.mat.color.setHex(t.baseColor);
+        t.mat.emissive.setHex(t.baseEmissive);
+      } else {
+        t.mat.color.setHex(hl.drlCol);
+        t.mat.emissive.setHex(hl.drl);
+      }
+      t.mat.needsUpdate = true;
+    }
+    for (let i = 0; i < targets.beams.length; i++) {
+      const t = targets.beams[i];
+      t.mat.color.setHex(hl.id === 'stock' ? t.baseColor : hl.beam);
+      t.mat.needsUpdate = true;
+    }
+
+    // D. Taillight Lens (distinct parked look in Garage; flares bright red on race braking)
+    for (let i = 0; i < targets.brakes.length; i++) {
+      const t = targets.brakes[i];
+      if (tl.id === 'stock') {
+        t.mat.color.setHex(t.baseColor);
+        t.mat.emissive.setHex(t.baseEmissive);
+        if (isGarage) t.mat.emissiveIntensity = t.baseEmissiveIntensity;
+      } else {
+        t.mat.color.setHex(tl.color);
+        t.mat.emissive.setHex(tl.emissive);
+        if (isGarage && tl.garageEmissive !== null) {
+          t.mat.emissiveIntensity = tl.garageEmissive;
+        }
+      }
+      t.mat.needsUpdate = true;
+    }
+  }
+
+  // Wrap VehicleFactory.build (skipping Time Trial ghosts and AI customOverride cars)
+  let inGhostBuild = false;
+  if (typeof VehicleFactory.buildGhost === 'function' && !VehicleFactory.buildGhost.__apexTrim33Wrapped) {
+    const origGhost = VehicleFactory.buildGhost;
+    const wrappedGhost = function () {
+      inGhostBuild = true;
+      try { return origGhost.apply(this, arguments); }
+      finally { inGhostBuild = false; }
+    };
+    wrappedGhost.__apexTrim33Wrapped = true;
+    VehicleFactory.buildGhost = wrappedGhost;
+  }
+
+  if (typeof VehicleFactory.build === 'function' && !VehicleFactory.build.__apexTrim33Wrapped) {
+    const origBuild = VehicleFactory.build;
+    const wrappedBuild = function (carId, customOverride, options) {
+      const root = origBuild.apply(this, arguments);
+      if (inGhostBuild || customOverride || !root) return root;
+      applyVehicleDetails(root, carId, !!(options && options.isGarage));
+      return root;
+    };
+    wrappedBuild.__apexTrim33Wrapped = true;
+    VehicleFactory.build = wrappedBuild;
+  }
+
+  // Re-sync after LEPM race scene pass so Mirror Silver glass & calipers stay vivid
+  if (typeof App.startRace === 'function' && !App.startRace.__apexTrim33Wrapped) {
+    const origStartRace = App.startRace;
+    const wrappedStartRace = function () {
+      const res = origStartRace.apply(this, arguments);
+      const syncPlayer = () => {
+        if (this.player && this.player.mesh) {
+          applyVehicleDetails(this.player.mesh, this.player.carId || SAVE.selectedCar, false);
+        }
+      };
+      if (res && typeof res.then === 'function') return res.then(v => { syncPlayer(); return v; });
+      syncPlayer();
+      return res;
+    };
+    wrappedStartRace.__apexTrim33Wrapped = true;
+    App.startRace = wrappedStartRace;
+  }
+
+  // Re-sync immediately if LEPM or Graphics Quality is toggled
+  document.addEventListener('change', e => {
+    if (!e.target) return;
+    if (e.target.id !== 'apex-lepm-toggle' && e.target.id !== 'set-graphics') return;
+    if (App.mode === 'garage' && App.garageCarMesh) {
+      applyVehicleDetails(App.garageCarMesh, App.garageSelectedCar || SAVE.selectedCar, true);
+    } else if (App.mode === 'race' && App.player && App.player.mesh) {
+      applyVehicleDetails(App.player.mesh, App.player.carId || SAVE.selectedCar, false);
+    }
+  });
+
+  // Inject zero-flicker in-place Trim UI into Garage → Customise → Paint & Aero
+  function injectTrimUI() {
+    const custEl = document.getElementById('garage-tab-custom');
+    if (!custEl) return;
+
+    const COS = window.__ApexCosmetics;
+    if (COS && COS.activeSubTab && COS.activeSubTab !== 'paint') return;
+
+    const carId = App.garageSelectedCar;
+    if (!carId || !Array.isArray(SAVE.ownedCars) || !SAVE.ownedCars.includes(carId)) return;
+    if (!SAVE.custom || !SAVE.custom[carId]) return;
+
+    const host = custEl.querySelector('.cos-tab-body') || custEl;
+    const existing = host.querySelector('#trim33-wrap');
+    if (existing) existing.remove();
+
+    const cust = SAVE.custom[carId];
+    const wrap = document.createElement('div');
+    wrap.id = 'trim33-wrap';
+
+    const rowControls = [];
+    const resetRow = document.createElement('div');
+    resetRow.className = 'trim33-reset-row';
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'trim33-reset-btn';
+    resetBtn.textContent = '↺ Reset Trim';
+    resetRow.appendChild(resetBtn);
+
+    const syncResetVisibility = () => {
+      resetRow.style.display = isTrimCustomized(cust) ? 'flex' : 'none';
+    };
+
+    const makeRow = (labelText, items, customKey, resolveActive, getVal, getBg, getName, glowStyle = false) => {
+      const hdr = document.createElement('div');
+      hdr.className = 'trim33-hdr';
+
+      const titleSpan = document.createElement('span');
+      titleSpan.textContent = labelText;
+
+      const valSpan = document.createElement('span');
+      valSpan.className = 'trim33-val';
+      hdr.append(titleSpan, valSpan);
+
+      const row = document.createElement('div');
+      row.className = 'swatch-row';
+
+      const swatches = [];
+      const syncRow = () => {
+        const activeDef = resolveActive(cust[customKey]);
+        const cur = getVal(activeDef).toLowerCase();
+        for (let i = 0; i < swatches.length; i++) {
+          const isAct = swatches[i].val.toLowerCase() === cur;
+          swatches[i].el.classList.toggle('active', isAct);
+          swatches[i].el.setAttribute('aria-pressed', isAct ? 'true' : 'false');
+        }
+        valSpan.textContent = getName(activeDef);
+      };
+
+      items.forEach(item => {
+        const val = getVal(item);
+        const name = getName(item);
+        const s = document.createElement('div');
+        s.className = 'swatch';
+        s.tabIndex = 0;
+        s.setAttribute('role', 'button');
+        s.title = name;
+        s.setAttribute('aria-label', `${labelText}: ${name}`);
+        s.style.background = getBg(item);
+        if (glowStyle) s.style.boxShadow = `0 0 8px ${getBg(item)}`;
+
+        s.onclick = () => {
+          if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+          cust[customKey] = val;
+          if (typeof persistSave === 'function') persistSave();
+          if (App.garageCarMesh) applyVehicleDetails(App.garageCarMesh, carId, true);
+          syncRow();
+          syncResetVisibility();
+        };
+
+        swatches.push({ el: s, val, name });
+        row.appendChild(s);
+      });
+
+      syncRow();
+      rowControls.push(syncRow);
+      wrap.append(hdr, row);
+    };
+
+    makeRow('Window Tint', WINDOW_TINTS, 'windowTint', getTintDef, t => t.id, t => t.swatch, t => t.name);
+    makeRow('Brake Calipers', CALIPER_SWATCHES, 'caliperColor', getCaliperDef, c => c.hex, c => c.hex, c => c.name);
+    makeRow('Headlights & DRL', HEADLIGHT_TINTS, 'headlightTint', getHeadlightDef, h => h.id, h => h.swatch, h => h.name, true);
+    makeRow('Taillight Lens', TAILLIGHT_LENSES, 'taillightTint', getTaillightDef, t => t.id, t => t.swatch, t => t.name);
+
+    resetBtn.onclick = () => {
+      if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+      cust.windowTint = 'stock';
+      cust.caliperColor = '#e63946';
+      cust.headlightTint = 'stock';
+      cust.taillightTint = 'stock';
+      if (typeof persistSave === 'function') persistSave();
+      if (App.garageCarMesh) applyVehicleDetails(App.garageCarMesh, carId, true);
+      for (let i = 0; i < rowControls.length; i++) rowControls[i]();
+      syncResetVisibility();
+      if (typeof showToast === 'function') showToast('Trim reset to stock');
+    };
+
+    syncResetVisibility();
+    wrap.appendChild(resetRow);
+
+    const aeroRow = host.querySelector('#btn-cyc-spoiler')?.parentElement;
+    if (aeroRow && aeroRow.parentElement === host) {
+      host.insertBefore(wrap, aeroRow);
+    } else {
+      host.appendChild(wrap);
+    }
+  }
+
+  if (typeof App.renderGarage === 'function' && !App.renderGarage.__apexTrim33Wrapped) {
+    const origRenderGarage = App.renderGarage;
+    const wrappedRenderGarage = function () {
+      const res = origRenderGarage.apply(this, arguments);
+      injectTrimUI();
+      return res;
+    };
+    wrappedRenderGarage.__apexTrim33Wrapped = true;
+    App.renderGarage = wrappedRenderGarage;
+  }
+
+  // Apply immediately if Garage is already mounted
+  if (App.mode === 'garage' && App.garageCarMesh) {
+    applyVehicleDetails(App.garageCarMesh, App.garageSelectedCar || SAVE.selectedCar, true);
+    if (document.getElementById('screen-garage')?.classList.contains('active')) {
+      injectTrimUI();
+    }
+  }
+
+  console.info('[ApexTrim33] V2.1 instant in-place Trim customisation installed.');
+})();
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', boot);
     } else {
