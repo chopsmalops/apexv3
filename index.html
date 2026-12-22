@@ -23190,6 +23190,1766 @@
 
   console.info('[ApexPart34] Upper swatch blue labels, +2 spoilers & 20K RGB underglow installed.');
 })();
+    /* =========================================================================
+35. CUSTOMISABLE 50K AERIAL CAR SIGN & SECRET 150K PROTOTYPE HYPERCAR
+    Append-only patch (Parts 1–4) • Paste after Section 34's `})();`
+    and BEFORE the final `boot()` block.
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (
+    typeof THREE === 'undefined' ||
+    typeof App === 'undefined' ||
+    typeof VehicleFactory === 'undefined' ||
+    typeof VEHICLES === 'undefined' ||
+    typeof SAVE === 'undefined'
+  ) {
+    console.warn('[ApexPart35] Paste inside the main <script> before the final boot() block.');
+    return;
+  }
+  if (window.__apexPart35Installed) return;
+  window.__apexPart35Installed = true;
+
+  // -------------------------------------------------------------------------
+  // 1. CONSTANTS, CATALOGS & SECRET TIER-6 PROTOTYPE REGISTRATION
+  // -------------------------------------------------------------------------
+  const SIGN_PRICE = 50000;
+  const SIGN_MAX_LEN = 24;
+  const SIGN_DEFAULT_TEXT = 'APEX RUSH';
+
+  const SIGN_SIZES = [
+    { id: 'off',    label: 'Off',    wMult: 0,    h: 0,    lift: 0,    pylonW: 0     },
+    { id: 'small',  label: 'Small',  wMult: 0.48, h: 0.34, lift: 0.38, pylonW: 0.036 },
+    { id: 'medium', label: 'Medium', wMult: 0.66, h: 0.44, lift: 0.56, pylonW: 0.042 },
+    { id: 'large',  label: 'Large',  wMult: 0.84, h: 0.56, lift: 0.78, pylonW: 0.048 },
+    { id: 'huge',   label: 'Huge',   wMult: 1.00, h: 0.72, lift: 1.12, pylonW: 0.056 }
+  ];
+
+  const PROTO_ID = 'vektor00';
+  const PROTO_PRICE = 150000;
+  const DEV_PW_MODEL = '[1526]';
+  const DEV_PW_BUY = '[1527]';
+
+  const VEKTOR_SPEC = {
+    id: PROTO_ID,
+    name: 'Vektor-00 Prototype',
+    maker: 'Scuderia Vektor Skunkworks',
+    category: 'Experimental Jet-Aero Hypercar',
+    price: PROTO_PRICE,
+    tier: 6,
+    unlockedByDefault: false,
+    style: 'prototype',
+    defaultColor: '#0f172a',
+    defaultSecondary: '#18181b',
+    defaultAccent: '#00e5ff',
+    dims: {
+      w: 2.16,
+      h: 1.00,
+      l: 4.74,
+      cabinL: 1.38,
+      cabinOff: 0.16,
+      hoodH: 0.42,
+      roofH: 0.94,
+      wheelR: 0.37
+    },
+    stats: {
+      topSpeed: 356,
+      accel: 105,
+      handling: 104,
+      grip: 104,
+      braking: 102,
+      drift: 94,
+      nitro: 105,
+      weight: 980
+    }
+  };
+
+  // Register before boot()/loadSave() so Save Load, Reset, JSON Import, Garage & Stats support it natively
+  if (!VEHICLES.some(v => v && v.id === PROTO_ID)) {
+    VEHICLES.push(VEKTOR_SPEC);
+  }
+  if (typeof CAR_AUDIO_PROFILES !== 'undefined' && CAR_AUDIO_PROFILES && !CAR_AUDIO_PROFILES[PROTO_ID]) {
+    CAR_AUDIO_PROFILES[PROTO_ID] = {
+      pitch: 1.58,
+      harm: 1.995,
+      cutoff: 1.45,
+      wave: 'sawtooth'
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // 2. SAVE SANITIZATION, UNLOCK STATE & ENVIRONMENT HELPERS
+  // -------------------------------------------------------------------------
+  function isLepmOn() {
+    return document.body.classList.contains('apex-lepm-active');
+  }
+
+  function getTargetAniso(isGarage) {
+    if (isLepmOn()) return isGarage ? 2 : 1;
+    const cap = (typeof renderer !== 'undefined' && renderer && renderer.capabilities && typeof renderer.capabilities.getMaxAnisotropy === 'function')
+      ? renderer.capabilities.getMaxAnisotropy()
+      : 8;
+    const q = (SAVE.settings && SAVE.settings.graphics) || 'medium';
+    const qCap = q === 'low' ? 4 : (q === 'medium' ? 8 : 16);
+    return Math.max(1, Math.min(qCap, cap));
+  }
+
+  function sanitizeSignText(raw) {
+    if (typeof raw !== 'string') return SIGN_DEFAULT_TEXT;
+    // Strip control chars, collapse whitespace, trim, and enforce 24-char limit
+    const cleaned = raw
+      .replace(/[\u0000-\u001F\u007F]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, SIGN_MAX_LEN);
+    return cleaned;
+  }
+
+  function getSignSizeDef(sizeId) {
+    if (typeof sizeId !== 'string') return SIGN_SIZES[0];
+    const norm = sizeId.trim().toLowerCase();
+    return SIGN_SIZES.find(s => s.id === norm) || SIGN_SIZES[0];
+  }
+
+  function ensurePart35Save() {
+    if (!SAVE.cosmetics || typeof SAVE.cosmetics !== 'object') {
+      SAVE.cosmetics = {};
+    }
+    SAVE.cosmetics.aerialSign = SAVE.cosmetics.aerialSign === true;
+
+    if (!SAVE.dev || typeof SAVE.dev !== 'object' || Array.isArray(SAVE.dev)) {
+      SAVE.dev = { protoModel: false, protoBuy: false };
+    } else {
+      SAVE.dev.protoModel = SAVE.dev.protoModel === true;
+      SAVE.dev.protoBuy = SAVE.dev.protoBuy === true;
+    }
+
+    if (!SAVE.upgrades || typeof SAVE.upgrades !== 'object') SAVE.upgrades = {};
+    if (!SAVE.upgrades[PROTO_ID] || typeof SAVE.upgrades[PROTO_ID] !== 'object') {
+      SAVE.upgrades[PROTO_ID] = { engine: 0, turbo: 0, tyres: 0, suspension: 0, brakes: 0, nitro: 0 };
+    }
+
+    if (!SAVE.custom || typeof SAVE.custom !== 'object') SAVE.custom = {};
+    if (!SAVE.custom[PROTO_ID] || typeof SAVE.custom[PROTO_ID] !== 'object') {
+      SAVE.custom[PROTO_ID] = {
+        primary: VEKTOR_SPEC.defaultColor,
+        secondary: VEKTOR_SPEC.defaultSecondary,
+        accent: VEKTOR_SPEC.defaultAccent,
+        wheelColor: '#d4d4d8',
+        rimStyle: 0,
+        spoiler: 2,
+        decal: 0,
+        underglow: '#00e5ff'
+      };
+    }
+
+    // If the player owns the prototype (e.g., via imported save), guarantee visibility in Garage
+    if (Array.isArray(SAVE.ownedCars) && SAVE.ownedCars.includes(PROTO_ID)) {
+      SAVE.dev.protoModel = true;
+      SAVE.dev.protoBuy = true;
+    }
+
+    return SAVE;
+  }
+
+  function sanitizeCarSign(carId) {
+    ensurePart35Save();
+    if (!SAVE.custom || !SAVE.custom[carId]) return null;
+    const cust = SAVE.custom[carId];
+    const sz = getSignSizeDef(cust.signSize);
+    cust.signSize = SAVE.cosmetics.aerialSign ? sz.id : 'off';
+    if (typeof cust.signText !== 'string') {
+      cust.signText = SIGN_DEFAULT_TEXT;
+    } else {
+      cust.signText = sanitizeSignText(cust.signText);
+    }
+    return cust;
+  }
+
+  function sanitizeAllCarsPart35() {
+    ensurePart35Save();
+    if (!SAVE.custom || typeof SAVE.custom !== 'object') return;
+    const keys = Object.keys(SAVE.custom);
+    for (let i = 0; i < keys.length; i++) {
+      sanitizeCarSign(keys[i]);
+    }
+  }
+
+  function isProtoOwned() {
+    return Array.isArray(SAVE.ownedCars) && SAVE.ownedCars.includes(PROTO_ID);
+  }
+
+  function isProtoModelUnlocked() {
+    ensurePart35Save();
+    return SAVE.dev.protoModel === true || isProtoOwned();
+  }
+
+  function isProtoBuyUnlocked() {
+    ensurePart35Save();
+    return SAVE.dev.protoBuy === true || isProtoOwned();
+  }
+
+  function canViewProtoInGarage() {
+    return isProtoModelUnlocked();
+  }
+
+  function getVisibleGarageVehicles() {
+    const showProto = canViewProtoInGarage();
+    return VEHICLES.filter(v => v && (v.id !== PROTO_ID || showProto));
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. SCOPED STYLES (AERIAL SIGN UI, DEV ACCESS ROW & TEXT INPUT ERGONOMICS)
+  // -------------------------------------------------------------------------
+  if (!document.getElementById('apex-part35-style')) {
+    const style = document.createElement('style');
+    style.id = 'apex-part35-style';
+    style.textContent = `
+      .p35-input {
+        background: rgba(9, 11, 16, 0.88);
+        color: #f8fafc;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 8px;
+        padding: 6px 9px;
+        font-size: 12px;
+        font-weight: 700;
+        font-family: inherit;
+        outline: none;
+        user-select: text !important;
+        -webkit-user-select: text !important;
+        touch-action: manipulation;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      }
+      .p35-input:focus {
+        border-color: var(--cyan);
+        box-shadow: 0 0 0 2px rgba(0, 229, 255, 0.25);
+      }
+      .p35-input::placeholder {
+        color: rgba(148, 163, 184, 0.65);
+        font-weight: 600;
+      }
+
+      .p35-sign-wrap {
+        margin-top: 9px;
+        padding-top: 8px;
+        border-top: 1px solid rgba(255, 255, 255, 0.1);
+      }
+      .p35-size-row {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 4px;
+        margin-top: 5px;
+      }
+      .p35-size-btn {
+        padding: 5px 3px;
+        border-radius: 7px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.05);
+        color: var(--text-dim);
+        font-size: 10px;
+        font-weight: 800;
+        text-transform: uppercase;
+        cursor: pointer;
+        transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+      }
+      .p35-size-btn:hover {
+        color: #fff;
+        border-color: rgba(0, 229, 255, 0.55);
+        background: rgba(255, 255, 255, 0.1);
+      }
+      .p35-size-btn.active {
+        border-color: var(--cyan);
+        background: rgba(0, 229, 255, 0.2);
+        color: var(--cyan);
+      }
+      .p35-size-btn.previewing {
+        border-color: var(--amber);
+        background: rgba(255, 183, 3, 0.18);
+        color: var(--amber);
+      }
+      .p35-size-btn:focus-visible {
+        outline: 2px solid var(--cyan);
+        outline-offset: 2px;
+      }
+
+      .p35-text-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .p35-text-row .p35-input {
+        flex: 1;
+        min-width: 0;
+        letter-spacing: 0.04em;
+      }
+      .p35-char-count {
+        font-size: 10px;
+        color: var(--text-dim);
+        white-space: nowrap;
+        min-width: 34px;
+        text-align: right;
+      }
+
+      .p35-proto-chip {
+        border-color: rgba(0, 229, 255, 0.45) !important;
+        background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(2, 132, 199, 0.2)) !important;
+      }
+      .p35-proto-chip.selected {
+        border-color: var(--cyan) !important;
+        box-shadow: 0 0 12px rgba(0, 229, 255, 0.32);
+      }
+      .p35-proto-notice {
+        margin-top: 8px;
+        padding: 8px 10px;
+        border-radius: 9px;
+        background: rgba(230, 57, 70, 0.11);
+        border: 1px solid rgba(230, 57, 70, 0.42);
+        font-size: 11px;
+        color: #fecdd3;
+        line-height: 1.4;
+      }
+      .p35-proto-notice strong {
+        color: #ffffff;
+      }
+
+      .p35-dev-row {
+        flex-wrap: wrap;
+        align-items: flex-start !important;
+      }
+      .p35-dev-controls {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 5px;
+        flex: 1;
+        min-width: 210px;
+      }
+      .p35-dev-input-grp {
+        display: flex;
+        gap: 6px;
+        width: 100%;
+        max-width: 260px;
+      }
+      .p35-dev-input-grp .p35-input {
+        flex: 1;
+        min-width: 0;
+      }
+      .p35-dev-status {
+        font-size: 10px;
+        font-weight: 800;
+        color: var(--text-dim);
+        letter-spacing: 0.03em;
+        text-align: right;
+      }
+      .p35-dev-status .ok { color: var(--green); }
+      .p35-dev-status .warn { color: var(--amber); }
+      .p35-dev-status .lock { color: #fda4af; }
+    `;
+    document.head?.appendChild(style);
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. GLOBAL KEYBOARD PROTECTION FOR ALL TEXT / PASSWORD INPUTS
+  //    Blocks events on document bubble BEFORE reaching Section 9 & 30B
+  //    window listeners (M, F, WASD, C, V, R, P, H, T, 1-3, Space, Enter, Esc)
+  // -------------------------------------------------------------------------
+  function isTextEntryElement(el) {
+    if (!el || el === document.body || el === document.documentElement) return false;
+    if (el.isContentEditable) return true;
+    const tag = el.tagName ? el.tagName.toUpperCase() : '';
+    if (tag === 'TEXTAREA') return true;
+    if (tag === 'INPUT') {
+      const t = (el.type || 'text').toLowerCase();
+      return (
+        t === 'text' ||
+        t === 'password' ||
+        t === 'search' ||
+        t === 'email' ||
+        t === 'url' ||
+        t === 'tel' ||
+        t === 'number'
+      );
+    }
+    return false;
+  }
+
+  document.addEventListener('keydown', e => {
+    const active = document.activeElement;
+    const targetInput = isTextEntryElement(e.target)
+      ? e.target
+      : (isTextEntryElement(active) ? active : null);
+    if (!targetInput) return;
+
+    // Escape cleanly blurs the text field instead of closing Garage / Settings
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      targetInput.blur();
+      return;
+    }
+
+    // Allow native typing & input-local handlers, but block window-level game hotkeys
+    e.stopPropagation();
+  }, false);
+
+  document.addEventListener('keyup', e => {
+    if (isTextEntryElement(e.target) || isTextEntryElement(document.activeElement)) {
+      e.stopPropagation();
+    }
+  }, false);
+
+  // -------------------------------------------------------------------------
+  // 5. SHARED INTERNAL STATE FOR PARTS 2–4
+  // -------------------------------------------------------------------------
+  const signTrackers = new WeakMap();
+  const protoExtrasTrackers = new WeakMap();
+  const signPreview = {
+    active: false,
+    size: null,
+    text: null
+  };
+  let lastP35GarageCarId = null;
+
+  ensurePart35Save();
+
+  // --- END PART 1 OF 4 (PASTE PART 2 DIRECTLY BELOW) ---
+  // -------------------------------------------------------------------------
+  // 6. SCULPTED 3D PROTOTYPE SILHOUETTE & AERO PACKAGE (VEKTOR-00 PROTOTYPE)
+  // -------------------------------------------------------------------------
+  if (
+    typeof VehicleFactory.buildBodySilhouette === 'function' &&
+    !VehicleFactory.buildBodySilhouette.__apexPart35Wrapped
+  ) {
+    const origSilhouette = VehicleFactory.buildBodySilhouette;
+    const wrappedSilhouette = function (d, style) {
+      if (style !== 'prototype') {
+        return origSilhouette.apply(this, arguments);
+      }
+
+      const hl = d.l * 0.5;
+      const wxF = -d.l * 0.32;
+      const wxR = d.l * 0.31;
+      const wy = d.wheelR;
+      const archR = d.wheelR + 0.08;
+      const baseY = Math.max(0.13, d.wheelR * 0.40);
+      const archTop = wy + archR;
+      const alpha = Math.asin(Math.min(0.84, (wy - baseY) / archR));
+
+      // Ultra-low LMP/jet-fighter nose, dramatic rear haunch & forward teardrop canopy
+      const cfg = {
+        noseY: baseY + 0.14,
+        hoodY: archTop + 0.03,
+        beltY: archTop + 0.08,
+        deckY: archTop + 0.16,
+        rearDrop: 0.13,
+        cabF: -0.34,
+        cabR: 0.18,
+        roofH: 0.29
+      };
+
+      const pts = [];
+      pts.push([-hl, baseY + 0.02]);
+      pts.push([-hl + 0.10, baseY]);
+
+      const steps = 10;
+      for (let i = 0; i <= steps; i++) {
+        const ang = (Math.PI + alpha) + ((-alpha) - (Math.PI + alpha)) * (i / steps);
+        pts.push([wxF + Math.cos(ang) * archR, wy + Math.sin(ang) * archR]);
+      }
+      for (let i = 0; i <= steps; i++) {
+        const ang = (Math.PI + alpha) + ((-alpha) - (Math.PI + alpha)) * (i / steps);
+        pts.push([wxR + Math.cos(ang) * archR, wy + Math.sin(ang) * archR]);
+      }
+
+      pts.push([hl - 0.12, baseY + 0.03]);
+      pts.push([hl, baseY + cfg.rearDrop]);
+      pts.push([hl, cfg.deckY - 0.03]);
+      pts.push([hl - 0.08, cfg.deckY]);
+      pts.push([wxR - 0.18, cfg.deckY + 0.03]);
+      pts.push([0, cfg.beltY]);
+      pts.push([wxF + 0.12, cfg.hoodY]);
+      pts.push([-hl + 0.34, cfg.noseY + 0.11]);
+      pts.push([-hl + 0.03, cfg.noseY]);
+
+      const topContour = [
+        [-hl + 0.03, cfg.noseY],
+        [-hl + 0.34, cfg.noseY + 0.11],
+        [wxF + 0.12, cfg.hoodY],
+        [0, cfg.beltY],
+        [wxR - 0.18, cfg.deckY + 0.03],
+        [hl - 0.08, cfg.deckY]
+      ];
+
+      const cabFrontZ = d.l * cfg.cabF;
+      const cabRearZ = d.l * cfg.cabR;
+      const roofTopY = cfg.beltY + cfg.roofH;
+
+      const cabPts = [
+        [cabFrontZ - 0.42, cfg.beltY - 0.04],
+        [cabRearZ + 0.42, cfg.deckY - 0.03],
+        [cabRearZ - 0.08, roofTopY - 0.015],
+        [cabFrontZ + 0.34, roofTopY],
+        [cabFrontZ - 0.28, cfg.beltY + 0.03]
+      ];
+
+      const roofCapPts = [
+        [cabFrontZ + 0.28, roofTopY - 0.025],
+        [cabRearZ - 0.06, roofTopY - 0.04],
+        [cabRearZ - 0.10, roofTopY + 0.02],
+        [cabFrontZ + 0.34, roofTopY + 0.03]
+      ];
+
+      const roofTopContour = [
+        [cabFrontZ + 0.34, roofTopY + 0.03],
+        [cabRearZ - 0.10, roofTopY + 0.02]
+      ];
+
+      return {
+        pts, topContour, cabPts, roofCapPts, roofTopContour,
+        cfg, baseY, archR, archTop, roofTopY, cabFrontZ, cabRearZ, hl, wxF, wxR, wy
+      };
+    };
+    wrappedSilhouette.__apexPart35Wrapped = true;
+    VehicleFactory.buildBodySilhouette = wrappedSilhouette;
+  }
+
+  function makePart35CarbonMat(isGarage) {
+    const lepm = isLepmOn();
+    const lepmRace = lepm && !isGarage;
+    const envBoost = isGarage ? 1.15 : 1.0;
+    const vCache = window.__ApexMatSys && window.__ApexMatSys.cache && window.__ApexMatSys.cache.vehicle;
+    const sharedCarbon = (typeof SharedAssets !== 'undefined' && SharedAssets.tex && SharedAssets.tex.carbon) || null;
+
+    const mat = new THREE.MeshStandardMaterial({
+      map: sharedCarbon,
+      color: 0xffffff,
+      metalness: lepmRace ? 0.24 : 0.38,
+      roughness: lepmRace ? 0.38 : (lepm ? 0.30 : 0.88),
+      envMapIntensity: lepmRace ? 0.0 : (1.38 * envBoost)
+    });
+    if (!lepm && vCache && vCache.carbonSet) {
+      mat.normalMap = vCache.carbonSet.normalTex;
+      mat.normalScale = new THREE.Vector2(0.58, 0.58);
+      mat.roughnessMap = vCache.carbonSet.roughTex;
+    }
+    return mat;
+  }
+
+  function makePart35SteelMat(isGarage) {
+    const lepm = isLepmOn();
+    const lepmRace = lepm && !isGarage;
+    const envBoost = isGarage ? 1.15 : 1.0;
+    const vCache = window.__ApexMatSys && window.__ApexMatSys.cache && window.__ApexMatSys.cache.vehicle;
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      metalness: lepmRace ? 0.24 : 0.84,
+      roughness: lepmRace ? 0.36 : 0.24,
+      envMapIntensity: lepmRace ? 0.0 : (1.42 * envBoost)
+    });
+    if (!lepm && vCache && vCache.metalSet) {
+      mat.normalMap = vCache.metalSet.normalTex;
+      mat.normalScale = new THREE.Vector2(0.16, 0.16);
+    }
+    return mat;
+  }
+
+  function attachPrototypeSculpting(root, carId, isGarage) {
+    if (carId !== PROTO_ID || !root || !root.userData || !root.userData.bodyGroup) return;
+    const bodyGroup = root.userData.bodyGroup;
+
+    const prev = protoExtrasTrackers.get(root);
+    if (prev) {
+      bodyGroup.remove(prev);
+      if (typeof disposeObject3D === 'function') disposeObject3D(prev);
+      protoExtrasTrackers.delete(root);
+    }
+
+    const d = root.userData.dims || VEKTOR_SPEC.dims;
+    const prof = VehicleFactory.buildBodySilhouette(d, 'prototype');
+    const cust = (SAVE.custom && SAVE.custom[PROTO_ID]) || {};
+    const accentHex = (typeof cust.accent === 'string' && cust.accent.trim()) ? cust.accent : VEKTOR_SPEC.defaultAccent;
+    const castShad = !isLepmOn() && SAVE.settings && SAVE.settings.graphics !== 'low';
+
+    const carbonMat = makePart35CarbonMat(isGarage);
+    const steelMat = makePart35SteelMat(isGarage);
+    const glowMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(accentHex),
+      emissive: new THREE.Color(accentHex),
+      emissiveIntensity: 1.85,
+      roughness: 0.22,
+      metalness: 0.35
+    });
+
+    const grp = new THREE.Group();
+
+    // 1. Jet-style central roof airbox scoop & dorsal LMP shark aero fin
+    const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.12, 0.72), carbonMat);
+    scoop.position.set(0, prof.roofTopY + 0.06, prof.cabFrontZ + 0.68);
+    scoop.castShadow = castShad;
+    grp.add(scoop);
+
+    const scoopTrim = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.032, 0.05), glowMat);
+    scoopTrim.position.set(0, prof.roofTopY + 0.075, prof.cabFrontZ + 0.32);
+    grp.add(scoopTrim);
+
+    // Tapered dorsal shark fin connecting canopy roof to rear deck
+    const finPts = [
+      [prof.cabRearZ - 0.04, prof.roofTopY - 0.02],
+      [prof.cabRearZ + 0.36, prof.deckY - 0.01],
+      [prof.hl - 0.16, prof.deckY + 0.02],
+      [prof.hl - 0.22, prof.deckY + 0.22],
+      [prof.cabRearZ + 0.08, prof.roofTopY + 0.06]
+    ];
+    const finGeo = VehicleFactory.makeProfileGeo(finPts, 0.055, 0.008);
+    const dorsalFin = new THREE.Mesh(finGeo, carbonMat);
+    dorsalFin.castShadow = castShad;
+    grp.add(dorsalFin);
+
+    // Glowing dorsal ridge accent line
+    const finGlow = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.026, prof.hl - prof.cabRearZ - 0.26), glowMat);
+    finGlow.position.set(0, prof.deckY + 0.205, (prof.cabRearZ + prof.hl) * 0.5 - 0.06);
+    finGlow.rotation.x = 0.09;
+    grp.add(finGlow);
+
+    // 2. Side Venturi aero pods, sculpted flying buttresses & glowing side blades
+    [-1, 1].forEach(s => {
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.24, 1.18), carbonMat);
+      pod.position.set(s * (d.w * 0.455), prof.baseY + 0.28, 0.12);
+      pod.castShadow = castShad;
+
+      const intakeGlow = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.14, 0.84), glowMat);
+      intakeGlow.position.set(s * (d.w * 0.545), prof.baseY + 0.24, 0.14);
+
+      const buttress = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.18, 1.06), carbonMat);
+      buttress.position.set(s * (d.w * 0.32), prof.cfg.deckY + 0.10, prof.cabRearZ + 0.38);
+      buttress.rotation.x = -0.22;
+      buttress.castShadow = castShad;
+
+      // Aggressive twin front dive-plane canards
+      const canardLo = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.028, 0.34), carbonMat);
+      canardLo.position.set(s * (d.w * 0.49), prof.baseY + 0.12, -prof.hl + 0.22);
+      canardLo.rotation.z = s * 0.22;
+
+      const canardHi = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.024, 0.24), glowMat);
+      canardHi.position.set(s * (d.w * 0.48), prof.baseY + 0.22, -prof.hl + 0.28);
+      canardHi.rotation.z = s * 0.28;
+
+      // Wheel-arch top extractor louvres
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.024, 0.38), steelMat);
+      vent.position.set(s * (d.w * 0.38), prof.cfg.hoodY + 0.06, prof.wxF + 0.04);
+
+      grp.add(pod, intakeGlow, buttress, canardLo, canardHi, vent);
+    });
+
+    // 3. Extended Le Mans front splitter lip & glowing nose blade
+    const frontBlade = new THREE.Mesh(new THREE.BoxGeometry(d.w * 1.12, 0.042, 0.44), carbonMat);
+    frontBlade.position.set(0, prof.baseY - 0.004, -prof.hl - 0.12);
+    const noseGlow = new THREE.Mesh(new THREE.BoxGeometry(d.w * 0.62, 0.024, 0.06), glowMat);
+    noseGlow.position.set(0, prof.baseY + 0.03, -prof.hl - 0.32);
+    grp.add(frontBlade, noseGlow);
+
+    // 4. Central jet-afterburner rear thruster shroud & extended diffuser strakes
+    const thrusterGeo = new THREE.CylinderGeometry(0.11, 0.13, 0.24, 14);
+    thrusterGeo.rotateX(Math.PI / 2);
+    const thruster = new THREE.Mesh(thrusterGeo, steelMat);
+    thruster.position.set(0, prof.baseY + 0.22, prof.hl + 0.03);
+
+    const coreGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.06, 12);
+    coreGeo.rotateX(Math.PI / 2);
+    const thrusterCore = new THREE.Mesh(coreGeo, glowMat);
+    thrusterCore.position.set(0, prof.baseY + 0.22, prof.hl + 0.13);
+    grp.add(thruster, thrusterCore);
+
+    // Rear deck cooling louvres
+    for (let l = 0; l < 4; l++) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(d.w * 0.44, 0.024, 0.12), steelMat);
+      slat.position.set(0, prof.cfg.deckY + 0.055, prof.cabRearZ + 0.26 + l * 0.24);
+      slat.rotation.x = 0.16;
+      grp.add(slat);
+    }
+
+    bodyGroup.add(grp);
+    protoExtrasTrackers.set(root, grp);
+  }
+
+  // -------------------------------------------------------------------------
+  // 7. 50,000 CR CUSTOMISABLE AERIAL CAR SIGN (3D PYLONS & CANVAS TEXTURE)
+  // -------------------------------------------------------------------------
+  function buildAerialSignTexture(text, primaryHex, accentHex, isGarage) {
+    const lepm = isLepmOn();
+    const w = lepm ? 512 : 1024;
+    const h = lepm ? 160 : 320;
+    const S = w / 1024;
+
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+
+    const safeAccent = (typeof accentHex === 'string' && accentHex.trim()) ? accentHex : '#00e5ff';
+    const safePrimary = (typeof primaryHex === 'string' && primaryHex.trim()) ? primaryHex : '#e63946';
+    const label = sanitizeSignText(text) || SIGN_DEFAULT_TEXT;
+
+    // Deep tinted motorsport panel backdrop
+    const bg = ctx.createLinearGradient(0, 0, w, h);
+    bg.addColorStop(0.0, '#070b14');
+    bg.addColorStop(0.5, '#111827');
+    bg.addColorStop(1.0, '#070b14');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle primary colour side washes
+    ctx.save();
+    ctx.globalAlpha = 0.28;
+    const washL = ctx.createLinearGradient(0, 0, w * 0.34, 0);
+    washL.addColorStop(0, safePrimary);
+    washL.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = washL;
+    ctx.fillRect(0, 0, w * 0.34, h);
+
+    const washR = ctx.createLinearGradient(w, 0, w * 0.66, 0);
+    washR.addColorStop(0, safePrimary);
+    washR.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = washR;
+    ctx.fillRect(w * 0.66, 0, w * 0.34, h);
+    ctx.restore();
+
+    // Diagonal racing chevron accents on left & right margins
+    ctx.save();
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 3; i++) {
+      const lx = (26 + i * 32) * S;
+      ctx.beginPath();
+      ctx.moveTo(lx, h);
+      ctx.lineTo(lx + 28 * S, 0);
+      ctx.lineTo(lx + 44 * S, 0);
+      ctx.lineTo(lx + 16 * S, h);
+      ctx.closePath();
+      ctx.fill();
+
+      const rx = w - (26 + i * 32) * S;
+      ctx.beginPath();
+      ctx.moveTo(rx, h);
+      ctx.lineTo(rx - 28 * S, 0);
+      ctx.lineTo(rx - 44 * S, 0);
+      ctx.lineTo(rx - 16 * S, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Subtle scanline texture for crisp illuminated LED-board feel
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+    for (let y = 0; y < h; y += 8 * S) {
+      ctx.fillRect(0, y, w, 2 * S);
+    }
+
+    // Top & bottom glowing neon accent trims + sleek inner frame
+    ctx.fillStyle = safeAccent;
+    ctx.fillRect(0, 0, w, 14 * S);
+    ctx.fillStyle = safePrimary;
+    ctx.fillRect(0, h - 14 * S, w, 14 * S);
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.lineWidth = 4 * S;
+    ctx.strokeRect(12 * S, 20 * S, w - 24 * S, h - 40 * S);
+
+    // Auto-fitted bold italic custom text centered cleanly inside safe padding
+    const maxTextW = w - 120 * S;
+    let fontPx = Math.round(138 * S);
+    const minPx = Math.round(44 * S);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    while (fontPx > minPx) {
+      ctx.font = `italic 900 ${fontPx}px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif`;
+      if (ctx.measureText(label).width <= maxTextW) break;
+      fontPx -= Math.max(2, Math.round(4 * S));
+    }
+
+    // Crisp drop glow + bright high-contrast white lettering
+    ctx.save();
+    ctx.shadowColor = safeAccent;
+    ctx.shadowBlur = 18 * S;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(label, w * 0.5, h * 0.52, maxTextW);
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.lineWidth = Math.max(1.5, 3 * S);
+    ctx.strokeText(label, w * 0.5, h * 0.52, maxTextW);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(label, w * 0.5, h * 0.52, maxTextW);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.encoding = THREE.sRGBEncoding;
+    tex.anisotropy = getTargetAniso(isGarage);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  function removeAerialSign(root) {
+    if (!root || !root.userData || !root.userData.bodyGroup) return;
+    const prev = signTrackers.get(root);
+    if (!prev) return;
+    root.userData.bodyGroup.remove(prev.group);
+    if (typeof disposeObject3D === 'function') {
+      disposeObject3D(prev.group);
+    }
+    signTrackers.delete(root);
+  }
+
+  function getEffectiveSignConfig(carId, isGarage) {
+    const cust = sanitizeCarSign(carId) || {};
+    const usePreview = isGarage && signPreview.active && !SAVE.cosmetics.aerialSign;
+    const sizeId = usePreview
+      ? (signPreview.size || 'large')
+      : (SAVE.cosmetics.aerialSign ? (cust.signSize || 'off') : 'off');
+    const rawText = usePreview && typeof signPreview.text === 'string'
+      ? signPreview.text
+      : (typeof cust.signText === 'string' ? cust.signText : SIGN_DEFAULT_TEXT);
+
+    return {
+      sizeDef: getSignSizeDef(sizeId),
+      text: sanitizeSignText(rawText) || SIGN_DEFAULT_TEXT,
+      primary: (typeof cust.primary === 'string' && cust.primary.trim()) ? cust.primary : '#e63946',
+      accent: (typeof cust.accent === 'string' && cust.accent.trim()) ? cust.accent : '#00e5ff'
+    };
+  }
+
+  function attachAerialSign(root, carId, isGarage) {
+    if (!root || !root.userData || !root.userData.bodyGroup || !root.userData.dims) return;
+
+    const cfg = getEffectiveSignConfig(carId, isGarage);
+    if (!cfg.sizeDef || cfg.sizeDef.id === 'off') {
+      removeAerialSign(root);
+      return;
+    }
+
+    const existing = signTrackers.get(root);
+    // Fast in-place texture swap when typing text (zero geometry rebuild, disposes old GPU texture)
+    if (
+      existing &&
+      existing.sizeId === cfg.sizeDef.id &&
+      existing.faceMat &&
+      existing.group.parent === root.userData.bodyGroup
+    ) {
+      if (
+        existing.text === cfg.text &&
+        existing.primary === cfg.primary &&
+        existing.accent === cfg.accent &&
+        existing.lepm === isLepmOn()
+      ) {
+        return;
+      }
+      const nextTex = buildAerialSignTexture(cfg.text, cfg.primary, cfg.accent, isGarage);
+      const oldTex = existing.tex;
+      existing.faceMat.map = nextTex;
+      existing.faceMat.emissiveMap = nextTex;
+      existing.faceMat.needsUpdate = true;
+      if (existing.accentMat) {
+        existing.accentMat.color.set(cfg.accent);
+        existing.accentMat.emissive.set(cfg.accent);
+        existing.accentMat.needsUpdate = true;
+      }
+      if (oldTex && !oldTex.userData?.shared && typeof oldTex.dispose === 'function') {
+        oldTex.dispose();
+      }
+      existing.tex = nextTex;
+      existing.text = cfg.text;
+      existing.primary = cfg.primary;
+      existing.accent = cfg.accent;
+      existing.lepm = isLepmOn();
+      return;
+    }
+
+    // Full build when size changes or sign is newly attached
+    removeAerialSign(root);
+
+    const spec = VEHICLES.find(v => v && v.id === carId) || VEHICLES[0];
+    const d = root.userData.dims;
+    const style = (spec && spec.style) || 'coupe';
+    const prof = VehicleFactory.buildBodySilhouette(d, style);
+
+    const sz = cfg.sizeDef;
+    const signW = d.w * sz.wMult;
+    const signH = sz.h;
+    const signD = sz.id === 'huge' ? 0.11 : 0.085;
+    const anchorY = prof.roofTopY - 0.03;
+    const signCenterY = prof.roofTopY + sz.lift + signH * 0.5;
+    const signBottomY = signCenterY - signH * 0.5;
+    const signZ = (prof.cabFrontZ + prof.cabRearZ) * 0.5 + 0.14;
+
+    const castShad = !isLepmOn() && SAVE.settings && SAVE.settings.graphics !== 'low';
+    const carbonMat = makePart35CarbonMat(isGarage);
+    const steelMat = makePart35SteelMat(isGarage);
+    const accentMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(cfg.accent),
+      emissive: new THREE.Color(cfg.accent),
+      emissiveIntensity: 1.55,
+      roughness: 0.25,
+      metalness: 0.35
+    });
+
+    const tex = buildAerialSignTexture(cfg.text, cfg.primary, cfg.accent, isGarage);
+    const faceMat = new THREE.MeshStandardMaterial({
+      map: tex,
+      emissiveMap: tex,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.78,
+      roughness: 0.26,
+      metalness: 0.14
+    });
+
+    const grp = new THREE.Group();
+
+    // 1. Sleek carbon/steel roof mounting base + twin angled aerodynamic pylons
+    const roofBaseW = Math.min(d.w * 0.54, signW * 0.72);
+    const roofBase = new THREE.Mesh(new THREE.BoxGeometry(roofBaseW, 0.045, 0.22), carbonMat);
+    roofBase.position.set(0, anchorY + 0.02, signZ);
+    grp.add(roofBase);
+
+    const pylonSpan = Math.min(signW * 0.62, d.w * 0.66);
+    const baseSpan = Math.min(roofBaseW * 0.76, pylonSpan);
+    const dy = Math.max(0.18, (signBottomY + 0.025) - anchorY);
+
+    [-1, 1].forEach(s => {
+      const botX = s * baseSpan * 0.5;
+      const topX = s * pylonSpan * 0.5;
+      const dx = topX - botX;
+      const len = Math.hypot(dx, dy);
+      const tiltZ = -Math.atan2(dx, dy);
+
+      const pylon = new THREE.Mesh(new THREE.BoxGeometry(sz.pylonW, len, 0.11), steelMat);
+      pylon.position.set((botX + topX) * 0.5, anchorY + dy * 0.5, signZ);
+      pylon.rotation.z = tiltZ;
+      pylon.castShadow = castShad;
+
+      // Rear aerodynamic strut brace on Large & Huge signs
+      if (sz.id === 'large' || sz.id === 'huge') {
+        const brace = new THREE.Mesh(new THREE.BoxGeometry(sz.pylonW * 0.65, len * 0.92, 0.045), carbonMat);
+        brace.position.set((botX + topX) * 0.5, anchorY + dy * 0.46, signZ + 0.09);
+        brace.rotation.z = tiltZ;
+        brace.rotation.x = -0.14;
+        grp.add(brace);
+      }
+
+      const collar = new THREE.Mesh(new THREE.BoxGeometry(sz.pylonW * 1.9, 0.055, 0.15), carbonMat);
+      collar.position.set(topX, signBottomY, signZ);
+      grp.add(pylon, collar);
+    });
+
+    // Horizontal cross-stabiliser bar on Medium / Large / Huge
+    if (sz.id !== 'small') {
+      const crossY = anchorY + dy * 0.56;
+      const crossW = (baseSpan + pylonSpan) * 0.5;
+      const crossBar = new THREE.Mesh(new THREE.BoxGeometry(crossW, 0.036, 0.055), carbonMat);
+      crossBar.position.set(0, crossY, signZ);
+      grp.add(crossBar);
+    }
+
+    // 2. Bevelled sign housing frame + glowing end-caps
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(signW + 0.06, signH + 0.06, signD), carbonMat);
+    housing.position.set(0, signCenterY, signZ);
+    housing.castShadow = castShad;
+    grp.add(housing);
+
+    [-1, 1].forEach(s => {
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.036, signH + 0.08, signD + 0.03), accentMat);
+      cap.position.set(s * (signW * 0.5 + 0.032), signCenterY, signZ);
+      grp.add(cap);
+    });
+
+    // 3. Dual-sided crisp text panels (rear face +Z toward chase cam, front face -Z readable left-to-right)
+    const faceGeo = new THREE.PlaneGeometry(signW, signH);
+
+    const rearFace = new THREE.Mesh(faceGeo, faceMat);
+    rearFace.position.set(0, signCenterY, signZ + signD * 0.5 + 0.004);
+
+    const frontFace = new THREE.Mesh(faceGeo, faceMat);
+    frontFace.position.set(0, signCenterY, signZ - signD * 0.5 - 0.004);
+    frontFace.rotation.y = Math.PI;
+
+    grp.add(rearFace, frontFace);
+
+    root.userData.bodyGroup.add(grp);
+    signTrackers.set(root, {
+      group: grp,
+      sizeId: sz.id,
+      text: cfg.text,
+      primary: cfg.primary,
+      accent: cfg.accent,
+      lepm: isLepmOn(),
+      faceMat,
+      accentMat,
+      tex
+    });
+  }
+
+  // --- END PART 2 OF 4 (PASTE PART 3 DIRECTLY BELOW) ---
+  // -------------------------------------------------------------------------
+  // 8. ENGINE LIFECYCLE HOOKS, PREVIEW REVERT, AI/GHOST GUARDS & LEPM SYNC
+  // -------------------------------------------------------------------------
+  function afterMaybePromise(res, fn) {
+    if (res && typeof res.then === 'function') {
+      return res.then(val => { fn(); return val; });
+    }
+    fn();
+    return res;
+  }
+
+  function resolveVehicleId(carId) {
+    const found = VEHICLES.find(v => v && v.id === carId);
+    return found ? found.id : VEHICLES[0].id;
+  }
+
+  function clearSignPreview(applyToGarageCar = false) {
+    const wasActive = signPreview.active;
+    signPreview.active = false;
+    signPreview.size = null;
+    signPreview.text = null;
+
+    if (wasActive && applyToGarageCar && App.mode === 'garage' && App.garageCarMesh) {
+      attachAerialSign(App.garageCarMesh, App.garageSelectedCar || SAVE.selectedCar, true);
+    }
+  }
+
+  function syncPart35VehicleVisuals(root, carId, isGarage) {
+    if (!root) return;
+    const resolvedId = resolveVehicleId(carId);
+    const lepm = isLepmOn();
+
+    if (resolvedId === PROTO_ID) {
+      attachPrototypeSculpting(root, resolvedId, isGarage);
+    }
+
+    // Re-sync aerial sign resolution, anisotropy & shadow casting cleanly
+    const signEntry = signTrackers.get(root);
+    if (signEntry) {
+      if (signEntry.lepm !== lepm) {
+        attachAerialSign(root, resolvedId, isGarage);
+      } else {
+        const aniso = getTargetAniso(isGarage);
+        if (signEntry.tex && signEntry.tex.anisotropy !== aniso) {
+          signEntry.tex.anisotropy = aniso;
+          signEntry.tex.needsUpdate = true;
+        }
+        const castShad = !lepm && SAVE.settings && SAVE.settings.graphics !== 'low';
+        signEntry.group.traverse(obj => {
+          if (obj.isMesh && obj.geometry && obj.geometry.type !== 'PlaneGeometry') {
+            obj.castShadow = castShad;
+          }
+        });
+      }
+    }
+
+    if (lepm) {
+      const protoGrp = protoExtrasTrackers.get(root);
+      if (protoGrp) {
+        protoGrp.traverse(obj => {
+          if (obj.isMesh) {
+            obj.castShadow = false;
+            obj.receiveShadow = false;
+          }
+        });
+      }
+    }
+  }
+
+  // A. Wrap VehicleFactory.buildGhost & VehicleFactory.build
+  let inGhostBuild = false;
+
+  if (typeof VehicleFactory.buildGhost === 'function' && !VehicleFactory.buildGhost.__apexPart35Wrapped) {
+    const origGhost = VehicleFactory.buildGhost;
+    const wrappedGhost = function () {
+      inGhostBuild = true;
+      try {
+        return origGhost.apply(this, arguments);
+      } finally {
+        inGhostBuild = false;
+      }
+    };
+    wrappedGhost.__apexPart35Wrapped = true;
+    VehicleFactory.buildGhost = wrappedGhost;
+  }
+
+  if (typeof VehicleFactory.build === 'function' && !VehicleFactory.build.__apexPart35Wrapped) {
+    const origBuild = VehicleFactory.build;
+    const wrappedBuild = function (carId, customOverride, options) {
+      const root = origBuild.apply(this, arguments);
+      if (!root || customOverride) return root;
+
+      const resolvedId = resolveVehicleId(carId);
+      const isGarage = !!(options && options.isGarage);
+
+      // Attach sculpted prototype aero (also included on Time Trial ghosts before holoMat swap)
+      if (resolvedId === PROTO_ID) {
+        attachPrototypeSculpting(root, resolvedId, isGarage);
+      }
+
+      // Attach Aerial Car Sign ONLY on player car (never AI customOverride or Time Trial ghosts)
+      if (!inGhostBuild) {
+        attachAerialSign(root, resolvedId, isGarage);
+      }
+
+      return root;
+    };
+    wrappedBuild.__apexPart35Wrapped = true;
+    VehicleFactory.build = wrappedBuild;
+  }
+
+  // B. Guard App.loadGarageVehicle against locked Prototype navigation (incl. Section 13 arrow keys)
+  if (typeof App.loadGarageVehicle === 'function' && !App.loadGarageVehicle.__apexPart35Wrapped) {
+    const origLoadCar = App.loadGarageVehicle;
+    const wrappedLoadCar = function (carId) {
+      ensurePart35Save();
+      let targetId = resolveVehicleId(carId);
+
+      // If Section 13's keyboard arrow cycling lands on locked Prototype, wrap cleanly around visible cars
+      if (targetId === PROTO_ID && !canViewProtoInGarage()) {
+        const visible = getVisibleGarageVehicles();
+        if (visible.length) {
+          targetId = (lastP35GarageCarId === visible[0].id)
+            ? visible[visible.length - 1].id
+            : visible[0].id;
+        } else {
+          targetId = SAVE.selectedCar || 'kaze';
+        }
+      }
+
+      // Clear unowned sign preview only when switching to a different vehicle
+      if (lastP35GarageCarId && lastP35GarageCarId !== targetId) {
+        clearSignPreview(false);
+      }
+      lastP35GarageCarId = targetId;
+
+      const res = origLoadCar.call(this, targetId);
+      if (this.garageCarMesh) {
+        syncPart35VehicleVisuals(this.garageCarMesh, targetId, true);
+      }
+      return res;
+    };
+    wrappedLoadCar.__apexPart35Wrapped = true;
+    App.loadGarageVehicle = wrappedLoadCar;
+  }
+
+  // C. Guard App.buildGarageScene on Reset Progress / Import / Showroom switches
+  if (typeof App.buildGarageScene === 'function' && !App.buildGarageScene.__apexPart35Wrapped) {
+    const origBuildGarage = App.buildGarageScene;
+    const wrappedBuildGarage = function () {
+      sanitizeAllCarsPart35();
+      if (this.garageSelectedCar === PROTO_ID && !canViewProtoInGarage()) {
+        this.garageSelectedCar = SAVE.selectedCar || 'kaze';
+      }
+      const res = origBuildGarage.apply(this, arguments);
+      return afterMaybePromise(res, () => {
+        if (this.garageCarMesh) {
+          syncPart35VehicleVisuals(this.garageCarMesh, this.garageSelectedCar || SAVE.selectedCar, true);
+        }
+      });
+    };
+    wrappedBuildGarage.__apexPart35Wrapped = true;
+    App.buildGarageScene = wrappedBuildGarage;
+  }
+
+  // D. Race Lifecycle: clear previews, protect player sign & prototype aero under LEPM
+  if (typeof App.startRace === 'function' && !App.startRace.__apexPart35Wrapped) {
+    const origStartRace = App.startRace;
+    const wrappedStartRace = function () {
+      sanitizeAllCarsPart35();
+      clearSignPreview(false);
+      const res = origStartRace.apply(this, arguments);
+      return afterMaybePromise(res, () => {
+        if (this.player && this.player.mesh) {
+          syncPart35VehicleVisuals(this.player.mesh, this.player.carId || SAVE.selectedCar, false);
+        }
+      });
+    };
+    wrappedStartRace.__apexPart35Wrapped = true;
+    App.startRace = wrappedStartRace;
+  }
+
+  // E. Revert unowned sign previews cleanly on Garage exit or Customise sub-tab / main-tab switches
+  if (typeof App.showScreen === 'function' && !App.showScreen.__apexPart35Wrapped) {
+    const origShowScreen = App.showScreen;
+    const wrappedShowScreen = function (id) {
+      if (id !== 'screen-garage') {
+        clearSignPreview(true);
+      }
+      return origShowScreen.apply(this, arguments);
+    };
+    wrappedShowScreen.__apexPart35Wrapped = true;
+    App.showScreen = wrappedShowScreen;
+  }
+
+  if (window.__ApexCosmetics && Array.isArray(window.__ApexCosmetics.onClearPreviewHooks)) {
+    window.__ApexCosmetics.onClearPreviewHooks.push(() => {
+      clearSignPreview(true);
+    });
+  } else {
+    document.querySelectorAll('[data-gtab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.gtab !== 'custom') {
+          clearSignPreview(true);
+        }
+      });
+    });
+  }
+
+  // F. Sync Save Reset / JSON Import across Menu & Settings
+  if (typeof App.refreshMenu === 'function' && !App.refreshMenu.__apexPart35Wrapped) {
+    const origRefreshMenu = App.refreshMenu;
+    const wrappedRefreshMenu = function () {
+      sanitizeAllCarsPart35();
+      if (SAVE.selectedCar === PROTO_ID && !isProtoOwned()) {
+        SAVE.selectedCar = (Array.isArray(SAVE.ownedCars) && SAVE.ownedCars[0]) || 'kaze';
+      }
+      return origRefreshMenu.apply(this, arguments);
+    };
+    wrappedRefreshMenu.__apexPart35Wrapped = true;
+    App.refreshMenu = wrappedRefreshMenu;
+  }
+
+  if (typeof App.syncSettingsUI === 'function' && !App.syncSettingsUI.__apexPart35Wrapped) {
+    const origSyncSettings = App.syncSettingsUI;
+    const wrappedSyncSettings = function () {
+      sanitizeAllCarsPart35();
+      if (this.garageSelectedCar === PROTO_ID && !canViewProtoInGarage()) {
+        this.garageSelectedCar = SAVE.selectedCar || 'kaze';
+      }
+      const res = origSyncSettings.apply(this, arguments);
+      if (typeof syncDevAccessUI === 'function') {
+        syncDevAccessUI();
+      }
+      return res;
+    };
+    wrappedSyncSettings.__apexPart35Wrapped = true;
+    App.syncSettingsUI = wrappedSyncSettings;
+  }
+
+  // G. Re-sync sign & prototype materials immediately when LEPM or Graphics Quality toggles
+  document.addEventListener('change', e => {
+    if (!e.target) return;
+    if (e.target.id !== 'apex-lepm-toggle' && e.target.id !== 'set-graphics') return;
+    if (App.mode === 'garage' && App.garageCarMesh) {
+      syncPart35VehicleVisuals(App.garageCarMesh, App.garageSelectedCar || SAVE.selectedCar, true);
+    } else if (App.mode === 'race' && App.player && App.player.mesh) {
+      syncPart35VehicleVisuals(App.player.mesh, App.player.carId || SAVE.selectedCar, false);
+    }
+  });
+
+  // --- END PART 3 OF 4 (PASTE PART 4 DIRECTLY BELOW) ---
+  // -------------------------------------------------------------------------
+  // 9. GARAGE UI: PROTOTYPE CAROUSEL FILTER, TWO-STAGE LOCK & 50K AERIAL SIGN
+  // -------------------------------------------------------------------------
+  let signTextDebounceTimer = null;
+
+  function clearSignDebounce() {
+    if (signTextDebounceTimer !== null) {
+      clearTimeout(signTextDebounceTimer);
+      signTextDebounceTimer = null;
+    }
+  }
+
+  function enhancePrototypeGarageUI() {
+    ensurePart35Save();
+    const carId = App.garageSelectedCar;
+    const modelUnlocked = canViewProtoInGarage();
+    const buyUnlocked = isProtoBuyUnlocked();
+    const ownedProto = isProtoOwned();
+
+    // 1. Hide or style Vektor-00 Prototype chip in #garage-carousel
+    const carouselEl = document.getElementById('garage-carousel');
+    if (carouselEl) {
+      const chips = Array.from(carouselEl.querySelectorAll('.car-chip'));
+      const protoIndex = VEHICLES.findIndex(v => v && v.id === PROTO_ID);
+      let protoChip = (protoIndex >= 0 && chips[protoIndex]) ? chips[protoIndex] : null;
+      if (protoChip) {
+        const nameEl = protoChip.querySelector('.name');
+        if (!nameEl || nameEl.textContent !== VEKTOR_SPEC.name) {
+          protoChip = chips.find(ch => ch.querySelector('.name')?.textContent === VEKTOR_SPEC.name) || null;
+        }
+      } else {
+        protoChip = chips.find(ch => ch.querySelector('.name')?.textContent === VEKTOR_SPEC.name) || null;
+      }
+
+      if (protoChip) {
+        if (!modelUnlocked) {
+          protoChip.remove();
+        } else {
+          protoChip.classList.add('p35-proto-chip');
+          const subEl = protoChip.querySelector('.sub');
+          if (subEl && !ownedProto && !buyUnlocked) {
+            subEl.textContent = '🔒 DEV LOCKED';
+          }
+        }
+      }
+    }
+
+    // 2. Enforce Stage-2 Buy Lock on #btn-garage-action & show status note in Specs tab
+    if (carId === PROTO_ID && modelUnlocked && !ownedProto && !buyUnlocked) {
+      const actBtn = document.getElementById('btn-garage-action');
+      if (actBtn) {
+        actBtn.textContent = '🔒 DEV PW 2 REQUIRED';
+        actBtn.disabled = true;
+        actBtn.onclick = null;
+      }
+
+      const specsEl = document.getElementById('garage-tab-specs');
+      if (specsEl && !specsEl.querySelector('.p35-proto-notice')) {
+        const notice = document.createElement('div');
+        notice.className = 'p35-proto-notice';
+        notice.innerHTML =
+          '<strong>3D Model Unlocked (Dev Stage 1)</strong><br />' +
+          'Enter Developer Password 2 in <strong>Settings → Developer Access</strong> to enable purchasing for <strong>150,000 CR</strong>.';
+        specsEl.appendChild(notice);
+      }
+    }
+  }
+
+  function enhanceAerialSignUI() {
+    const custEl = document.getElementById('garage-tab-custom');
+    if (!custEl) return;
+
+    const COS = window.__ApexCosmetics;
+    if (COS && COS.activeSubTab && COS.activeSubTab !== 'paint') return;
+
+    const carId = App.garageSelectedCar;
+    if (!carId || !Array.isArray(SAVE.ownedCars) || !SAVE.ownedCars.includes(carId)) return;
+
+    const cust = sanitizeCarSign(carId);
+    if (!cust) return;
+
+    const host = custEl.querySelector('.cos-tab-body') || custEl;
+    const oldWrap = host.querySelector('#p35-sign-wrap');
+    if (oldWrap) oldWrap.remove();
+    clearSignDebounce();
+
+    const wrap = document.createElement('div');
+    wrap.id = 'p35-sign-wrap';
+    wrap.className = 'p35-sign-wrap';
+
+    const hdr = document.createElement('div');
+    hdr.className = 'p34-upper-hdr cyan-lbl first';
+    const titleSpan = document.createElement('span');
+    titleSpan.textContent = 'Aerial Car Sign';
+    const statusSpan = document.createElement('span');
+    statusSpan.className = 'p34-blue-val';
+    hdr.append(titleSpan, statusSpan);
+
+    const sizeRow = document.createElement('div');
+    sizeRow.className = 'p35-size-row';
+
+    const textRow = document.createElement('div');
+    textRow.className = 'p35-text-row';
+
+    const textInput = document.createElement('input');
+    textInput.type = 'text';
+    textInput.id = 'p35-sign-text-input';
+    textInput.className = 'p35-input';
+    textInput.maxLength = SIGN_MAX_LEN;
+    textInput.placeholder = 'Custom sign text (max 24)...';
+    textInput.autocomplete = 'off';
+    textInput.spellcheck = false;
+    textInput.setAttribute('aria-label', 'Aerial car sign custom text');
+
+    const initialText = (!SAVE.cosmetics.aerialSign && signPreview.active && typeof signPreview.text === 'string')
+      ? signPreview.text
+      : (cust.signText || SIGN_DEFAULT_TEXT);
+    textInput.value = initialText;
+
+    const charCount = document.createElement('span');
+    charCount.className = 'p35-char-count mono';
+    charCount.textContent = `${textInput.value.length}/${SIGN_MAX_LEN}`;
+
+    textRow.append(textInput, charCount);
+
+    const buySlot = document.createElement('div');
+
+    const sizeButtons = [];
+    for (let i = 0; i < SIGN_SIZES.length; i++) {
+      const sz = SIGN_SIZES[i];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'p35-size-btn';
+      btn.textContent = sz.label;
+      btn.dataset.p35Size = sz.id;
+      sizeButtons.push({ sz, btn });
+      sizeRow.appendChild(btn);
+    }
+
+    const syncSignUI = () => {
+      const ownedSign = SAVE.cosmetics.aerialSign === true;
+      const previewing = !ownedSign && signPreview.active;
+      const activeSizeId = ownedSign
+        ? (cust.signSize || 'off')
+        : (previewing ? (signPreview.size || 'large') : 'off');
+      const activeDef = getSignSizeDef(activeSizeId);
+
+      if (ownedSign) {
+        statusSpan.textContent = activeDef.label;
+      } else if (previewing) {
+        statusSpan.textContent = `PREVIEW • ${activeDef.label.toUpperCase()}`;
+      } else {
+        statusSpan.textContent = `${SIGN_PRICE.toLocaleString()} CR`;
+      }
+
+      for (let i = 0; i < sizeButtons.length; i++) {
+        const { sz, btn } = sizeButtons[i];
+        const isCur = sz.id === activeSizeId;
+        btn.classList.toggle('active', ownedSign && isCur);
+        btn.classList.toggle('previewing', previewing && isCur && sz.id !== 'off');
+        btn.setAttribute('aria-pressed', isCur ? 'true' : 'false');
+      }
+
+      // Render or remove the Try-Before-You-Buy box cleanly
+      buySlot.innerHTML = '';
+      if (previewing) {
+        const box = document.createElement('div');
+        box.className = 'cos-buy-box';
+
+        const boxTitle = document.createElement('div');
+        boxTitle.className = 'cos-buy-title';
+        boxTitle.innerHTML = `<span>LIVE PREVIEW: AERIAL CAR SIGN</span><span class="mono">${SIGN_PRICE.toLocaleString()} CR</span>`;
+
+        const boxDesc = document.createElement('div');
+        boxDesc.className = 'cos-buy-desc';
+        boxDesc.textContent =
+          'Custom dual-sided aerial sign (Small to Huge) with editable text & matching trim. Unlocks permanently for all vehicles.';
+
+        const actions = document.createElement('div');
+        actions.className = 'cos-buy-actions';
+
+        const buyBtn = document.createElement('button');
+        buyBtn.type = 'button';
+        buyBtn.className = 'btn btn-sm btn-amber';
+        buyBtn.style.flex = '1';
+
+        if (SAVE.credits < SIGN_PRICE) {
+          buyBtn.textContent = `NEED ${SIGN_PRICE.toLocaleString()} CR`;
+          buyBtn.disabled = true;
+        } else {
+          buyBtn.textContent = `BUY (${SIGN_PRICE.toLocaleString()} CR)`;
+          buyBtn.onclick = () => {
+            if (SAVE.credits < SIGN_PRICE || SAVE.cosmetics.aerialSign) return;
+            clearSignDebounce();
+            SAVE.credits -= SIGN_PRICE;
+            SAVE.cosmetics.aerialSign = true;
+            cust.signSize = (signPreview.size && signPreview.size !== 'off') ? signPreview.size : 'large';
+            cust.signText = sanitizeSignText(textInput.value) || SIGN_DEFAULT_TEXT;
+            textInput.value = cust.signText;
+            charCount.textContent = `${cust.signText.length}/${SIGN_MAX_LEN}`;
+            clearSignPreview(false);
+
+            if (typeof persistSave === 'function') persistSave();
+            if (typeof App.syncCredits === 'function') App.syncCredits();
+            if (typeof AudioEngine !== 'undefined') AudioEngine.playTone?.(740, 0.26, 'triangle', 0.22, 1020);
+            if (typeof showToast === 'function') showToast('Unlocked Aerial Car Sign!');
+            if (App.garageCarMesh) attachAerialSign(App.garageCarMesh, carId, true);
+            syncSignUI();
+          };
+        }
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'btn btn-sm';
+        cancelBtn.textContent = 'Cancel';
+        cancelBtn.onclick = () => {
+          clearSignDebounce();
+          if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+          clearSignPreview(true);
+          textInput.value = cust.signText || SIGN_DEFAULT_TEXT;
+          charCount.textContent = `${textInput.value.length}/${SIGN_MAX_LEN}`;
+          syncSignUI();
+        };
+
+        actions.append(buyBtn, cancelBtn);
+        box.append(boxTitle, boxDesc, actions);
+        buySlot.appendChild(box);
+      }
+    };
+
+    // Size button interactions
+    for (let i = 0; i < sizeButtons.length; i++) {
+      const { sz, btn } = sizeButtons[i];
+      btn.onclick = () => {
+        clearSignDebounce();
+        if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+        const ownedSign = SAVE.cosmetics.aerialSign === true;
+        const cleanTxt = sanitizeSignText(textInput.value) || SIGN_DEFAULT_TEXT;
+
+        if (ownedSign) {
+          cust.signSize = sz.id;
+          cust.signText = cleanTxt;
+          if (typeof persistSave === 'function') persistSave();
+        } else if (sz.id === 'off') {
+          clearSignPreview(false);
+        } else {
+          signPreview.active = true;
+          signPreview.size = sz.id;
+          signPreview.text = cleanTxt;
+        }
+
+        if (App.garageCarMesh) attachAerialSign(App.garageCarMesh, carId, true);
+        syncSignUI();
+      };
+    }
+
+    // Live debounced text updates (zero rebuild flicker, clean GPU texture disposal)
+    const applyTextNow = (normalizeInputField) => {
+      clearSignDebounce();
+      const raw = textInput.value;
+      const clean = sanitizeSignText(raw);
+      const displayVal = clean || SIGN_DEFAULT_TEXT;
+
+      if (normalizeInputField) {
+        textInput.value = displayVal;
+        charCount.textContent = `${displayVal.length}/${SIGN_MAX_LEN}`;
+      }
+
+      if (SAVE.cosmetics.aerialSign) {
+        cust.signText = displayVal;
+        if (typeof persistSave === 'function') persistSave();
+      } else {
+        if (!signPreview.active) {
+          signPreview.active = true;
+          signPreview.size = 'large';
+        }
+        signPreview.text = displayVal;
+      }
+
+      if (App.garageCarMesh) attachAerialSign(App.garageCarMesh, carId, true);
+      syncSignUI();
+    };
+
+    textInput.addEventListener('input', () => {
+      if (textInput.value.length > SIGN_MAX_LEN) {
+        textInput.value = textInput.value.slice(0, SIGN_MAX_LEN);
+      }
+      charCount.textContent = `${textInput.value.length}/${SIGN_MAX_LEN}`;
+
+      if (!SAVE.cosmetics.aerialSign && !signPreview.active) {
+        signPreview.active = true;
+        signPreview.size = 'large';
+        signPreview.text = sanitizeSignText(textInput.value) || SIGN_DEFAULT_TEXT;
+        syncSignUI();
+      }
+
+      clearSignDebounce();
+      signTextDebounceTimer = setTimeout(() => {
+        applyTextNow(false);
+      }, 95);
+    });
+
+    textInput.addEventListener('blur', () => {
+      applyTextNow(true);
+    });
+
+    textInput.addEventListener('keydown', e => {
+      if (e.code === 'Enter') {
+        e.preventDefault();
+        textInput.blur();
+      }
+    });
+
+    wrap.append(hdr, sizeRow, textRow, buySlot);
+
+    const aeroRow = host.querySelector('#btn-cyc-spoiler')?.parentElement;
+    if (aeroRow && aeroRow.parentElement === host) {
+      host.insertBefore(wrap, aeroRow);
+    } else {
+      host.appendChild(wrap);
+    }
+
+    syncSignUI();
+  }
+
+  // Wrap App.renderGarage to enforce Prototype carousel filtering + Aerial Sign UI
+  if (typeof App.renderGarage === 'function' && !App.renderGarage.__apexPart35Wrapped) {
+    const origRenderGarage = App.renderGarage;
+    const wrappedRenderGarage = function () {
+      ensurePart35Save();
+      if (this.garageSelectedCar === PROTO_ID && !canViewProtoInGarage()) {
+        this.garageSelectedCar = SAVE.selectedCar || 'kaze';
+        if (this.mode === 'garage') {
+          this.loadGarageVehicle(this.garageSelectedCar);
+        }
+      }
+      const res = origRenderGarage.apply(this, arguments);
+      enhancePrototypeGarageUI();
+      enhanceAerialSignUI();
+      return res;
+    };
+    wrappedRenderGarage.__apexPart35Wrapped = true;
+    App.renderGarage = wrappedRenderGarage;
+  }
+
+  // -------------------------------------------------------------------------
+  // 10. SETTINGS → DEVELOPER ACCESS (TWO-STAGE DEV PASSWORDS)
+  // -------------------------------------------------------------------------
+  function syncDevAccessUI() {
+    ensurePart35Save();
+    const statusEl = document.getElementById('p35-dev-status');
+    if (!statusEl) return;
+
+    const modelOn = isProtoModelUnlocked();
+    const buyOn = isProtoBuyUnlocked();
+    const owned = isProtoOwned();
+
+    if (owned) {
+      statusEl.innerHTML = '<span class="ok">Vektor-00 Prototype Owned ✓</span>';
+    } else if (modelOn && buyOn) {
+      statusEl.innerHTML = '<span class="ok">Model &amp; Purchase Unlocked</span> • 150,000 CR in Garage';
+    } else if (modelOn && !buyOn) {
+      statusEl.innerHTML = '<span class="ok">Stage 1 (Model): ON</span> • <span class="lock">Stage 2 (Buy): LOCKED</span>';
+    } else if (!modelOn && buyOn) {
+      statusEl.innerHTML = '<span class="warn">Stage 1 (Model): NEEDED</span> • <span class="ok">Stage 2 (Buy): READY</span>';
+    } else {
+      statusEl.innerHTML = '<span class="lock">Stage 1: LOCKED</span> • <span class="lock">Stage 2: LOCKED</span>';
+    }
+  }
+
+  function submitDevPassword(inputEl) {
+    if (!inputEl) return;
+    ensurePart35Save();
+    const code = inputEl.value.trim();
+    inputEl.value = '';
+    if (!code) return;
+
+    if (code === DEV_PW_MODEL) {
+      if (SAVE.dev.protoModel) {
+        if (typeof showToast === 'function') showToast('Dev Stage 1 already unlocked');
+      } else {
+        SAVE.dev.protoModel = true;
+        if (typeof persistSave === 'function') persistSave();
+        if (typeof AudioEngine !== 'undefined') AudioEngine.playTone?.(680, 0.24, 'triangle', 0.22, 960);
+        if (typeof showToast === 'function') {
+          showToast(
+            SAVE.dev.protoBuy
+              ? '🔓 Vektor-00 Prototype fully unlocked in Garage (150,000 CR)!'
+              : '🔓 Dev Stage 1: Vektor-00 3D model unlocked in Garage!'
+          );
+        }
+      }
+      syncDevAccessUI();
+      if (document.getElementById('screen-garage')?.classList.contains('active')) {
+        App.renderGarage();
+      }
+      return;
+    }
+
+    if (code === DEV_PW_BUY) {
+      if (SAVE.dev.protoBuy) {
+        if (typeof showToast === 'function') showToast('Dev Stage 2 already unlocked');
+      } else {
+        SAVE.dev.protoBuy = true;
+        if (typeof persistSave === 'function') persistSave();
+        if (typeof AudioEngine !== 'undefined') AudioEngine.playTone?.(760, 0.28, 'triangle', 0.24, 1080);
+        if (typeof showToast === 'function') {
+          showToast(
+            SAVE.dev.protoModel
+              ? '🔓 Dev Stage 2: Vektor-00 Prototype now available to buy (150,000 CR)!'
+              : '🔓 Dev Stage 2 saved! Enter Dev PW 1 to unlock the 3D model.'
+          );
+        }
+      }
+      syncDevAccessUI();
+      if (document.getElementById('screen-garage')?.classList.contains('active')) {
+        App.renderGarage();
+      }
+      return;
+    }
+
+    if (typeof AudioEngine !== 'undefined') AudioEngine.playTone?.(180, 0.16, 'sawtooth', 0.14, 120);
+    if (typeof showToast === 'function') showToast('Invalid developer password');
+  }
+
+  function injectDevAccessSettings() {
+    if (document.getElementById('p35-dev-row')) {
+      syncDevAccessUI();
+      return;
+    }
+
+    const resetBtn = document.getElementById('btn-reset-save');
+    const resetRow = resetBtn?.closest('.setting-row');
+    const panel = resetRow?.parentElement || document.querySelector('#screen-settings .panel');
+    if (!panel) return;
+
+    const row = document.createElement('div');
+    row.className = 'setting-row p35-dev-row';
+    row.id = 'p35-dev-row';
+
+    const lbl = document.createElement('label');
+    lbl.setAttribute('for', 'p35-dev-pw-input');
+    lbl.textContent = 'Developer Access';
+
+    const controls = document.createElement('div');
+    controls.className = 'p35-dev-controls';
+
+    const inputGrp = document.createElement('div');
+    inputGrp.className = 'p35-dev-input-grp';
+
+    const pwInput = document.createElement('input');
+    pwInput.type = 'password';
+    pwInput.id = 'p35-dev-pw-input';
+    pwInput.className = 'p35-input mono';
+    pwInput.placeholder = 'Enter dev code...';
+    pwInput.autocomplete = 'off';
+    pwInput.spellcheck = false;
+
+    const unlockBtn = document.createElement('button');
+    unlockBtn.type = 'button';
+    unlockBtn.id = 'p35-dev-pw-btn';
+    unlockBtn.className = 'btn btn-sm btn-cyan';
+    unlockBtn.textContent = 'Unlock';
+
+    unlockBtn.onclick = () => submitDevPassword(pwInput);
+    pwInput.addEventListener('keydown', e => {
+      if (e.code === 'Enter') {
+        e.preventDefault();
+        submitDevPassword(pwInput);
+      }
+    });
+
+    const statusEl = document.createElement('div');
+    statusEl.id = 'p35-dev-status';
+    statusEl.className = 'p35-dev-status mono';
+
+    inputGrp.append(pwInput, unlockBtn);
+    controls.append(inputGrp, statusEl);
+    row.append(lbl, controls);
+
+    if (resetRow && resetRow.parentElement === panel) {
+      panel.insertBefore(row, resetRow);
+    } else {
+      panel.appendChild(row);
+    }
+
+    syncDevAccessUI();
+  }
+
+  // -------------------------------------------------------------------------
+  // 11. SAFE STARTUP INITIALISATION
+  // -------------------------------------------------------------------------
+  sanitizeAllCarsPart35();
+  injectDevAccessSettings();
+
+  if (App.mode === 'garage' && App.garageCarMesh) {
+    const cid = App.garageSelectedCar || SAVE.selectedCar;
+    lastP35GarageCarId = cid;
+    syncPart35VehicleVisuals(App.garageCarMesh, cid, true);
+    if (document.getElementById('screen-garage')?.classList.contains('active')) {
+      App.renderGarage();
+    }
+  }
+
+  console.info('[ApexPart35] 50K Aerial Car Sign & Secret 150K Vektor-00 Prototype installed.');
+})();
     
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', boot);
