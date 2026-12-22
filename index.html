@@ -22050,6 +22050,1147 @@
 
   console.info('[ApexTrim33] V2.1 instant in-place Trim customisation installed.');
 })();
+    /* =========================================================================
+34. VEHICLE CUSTOMISATION: BLUE UPPER LABELS, +2 SPOILERS & 20K RGB GLOW
+    Append-only patch (Parts 1–4) • Paste after Section 33's `})();`
+    and BEFORE the final `boot()` block.
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (
+    typeof THREE === 'undefined' ||
+    typeof App === 'undefined' ||
+    typeof VehicleFactory === 'undefined' ||
+    typeof SAVE === 'undefined'
+  ) {
+    console.warn('[ApexPart34] Paste inside the main <script> before the final boot() block.');
+    return;
+  }
+  if (window.__apexPart34Installed) return;
+  window.__apexPart34Installed = true;
+
+  const RGB_GLOW_PRICE = 20000;
+  const SPOILER_NAMES = ['None', 'Street', 'GT Wing', 'Swan-Neck', 'Twin-Pylon'];
+
+  const RGB_GLOW_MODES = [
+    {
+      id: 'rgb_cycle',
+      name: 'RGB Spectrum',
+      price: RGB_GLOW_PRICE,
+      mode: 'cycle',
+      swatchCss: 'linear-gradient(90deg, #ff2a5f, #ffb703, #22c55e, #00e5ff, #a855f7, #ff2a5f)',
+      desc: 'Full-spectrum high-output RGB underglow with wide perimeter neon spill.'
+    },
+    {
+      id: 'rgb_pulse',
+      name: 'RGB Pulse',
+      price: RGB_GLOW_PRICE,
+      mode: 'pulse',
+      swatchCss: 'linear-gradient(135deg, #00e5ff 0%, #a855f7 50%, #ff3b5c 100%)',
+      desc: 'High-intensity pulsing RGB lightwave with bold ground halo around the chassis.'
+    }
+  ];
+
+  const COLOUR_NAMES = {
+    'none': 'Off',
+    '#e63946': 'Crimson Red',
+    '#f8fafc': 'Pearl White',
+    '#ffffff': 'Pure White',
+    '#1e293b': 'Slate Gunmetal',
+    '#0f172a': 'Midnight Navy',
+    '#111827': 'Carbon Black',
+    '#090b10': 'Void Black',
+    '#18181b': 'Obsidian Black',
+    '#0284c7': 'Cobalt Blue',
+    '#ffb703': 'Amber Gold',
+    '#10b981': 'Emerald Green',
+    '#22c55e': 'Acid Green',
+    '#8b5cf6': 'Electric Violet',
+    '#a855f7': 'Neon Purple',
+    '#f97316': 'Blaze Orange',
+    '#ec4899': 'Hot Magenta',
+    '#64748b': 'Steel Grey',
+    '#d4d4d8': 'Brushed Silver',
+    '#eab308': 'Racing Gold',
+    '#00e5ff': 'Cyber Cyan',
+    '#a16207': 'Bronze'
+  };
+
+  function isRgbGlowId(val) {
+    return typeof val === 'string' && RGB_GLOW_MODES.some(m => m.id === val);
+  }
+
+  function getRgbGlowDef(id) {
+    if (typeof id !== 'string') return null;
+    return RGB_GLOW_MODES.find(m => m.id === id) || null;
+  }
+
+  function getColourLabel(hex) {
+    if (typeof hex !== 'string' || !hex.trim()) return 'Custom';
+    const norm = hex.trim().toLowerCase();
+    return COLOUR_NAMES[norm] || norm.toUpperCase();
+  }
+
+  function getUnderglowLabel(val) {
+    if (!val || val === 'none') return 'Off';
+    const rgb = getRgbGlowDef(val);
+    return rgb ? rgb.name : getColourLabel(val);
+  }
+
+  function ensurePart34Store() {
+    if (!SAVE.cosmetics || typeof SAVE.cosmetics !== 'object') {
+      SAVE.cosmetics = {};
+    }
+    const raw = Array.isArray(SAVE.cosmetics.rgbGlow) ? SAVE.cosmetics.rgbGlow : [];
+    const valid = [];
+    for (let i = 0; i < raw.length; i++) {
+      const id = raw[i];
+      if (isRgbGlowId(id) && !valid.includes(id)) valid.push(id);
+    }
+    SAVE.cosmetics.rgbGlow = valid;
+    return SAVE.cosmetics;
+  }
+
+  function sanitizeCarPart34(carId) {
+    const store = ensurePart34Store();
+    if (!SAVE.custom || !SAVE.custom[carId]) return null;
+    const cust = SAVE.custom[carId];
+    const rawSp = Number(cust.spoiler);
+    if (!Number.isInteger(rawSp) || rawSp < 0 || rawSp >= SPOILER_NAMES.length) {
+      cust.spoiler = 0;
+    }
+    if (typeof cust.underglow !== 'string' || !cust.underglow.trim()) {
+      cust.underglow = 'none';
+    } else if (isRgbGlowId(cust.underglow) && !store.rgbGlow.includes(cust.underglow)) {
+      cust.underglow = 'none';
+    }
+    return cust;
+  }
+
+  function isLepmOn() {
+    return document.body.classList.contains('apex-lepm-active');
+  }
+
+  function isStudioRoom() {
+    return document.body.classList.contains('cos-room-studio');
+  }
+
+  // Shared high-output wide-plateau RGB glow textures (protected from scene disposal)
+  function tagSharedTex(tex) {
+    tex.encoding = THREE.sRGBEncoding;
+    tex.anisotropy = isLepmOn() ? 1 : 4;
+    return typeof markShared === 'function' ? markShared(tex) : tex;
+  }
+
+  function buildWideRgbSpillTex() {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(64, 64, 14, 64, 64, 63);
+    g.addColorStop(0.00, 'rgba(255, 255, 255, 1.00)');
+    g.addColorStop(0.46, 'rgba(255, 255, 255, 0.96)');
+    g.addColorStop(0.70, 'rgba(255, 255, 255, 0.62)');
+    g.addColorStop(0.88, 'rgba(255, 255, 255, 0.20)');
+    g.addColorStop(1.00, 'rgba(255, 255, 255, 0.00)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    return tagSharedTex(new THREE.CanvasTexture(c));
+  }
+
+  function buildRgbSkirtHaloTex() {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, 128, 256);
+
+    // Soft outer floor bloom + crisp bright neon-tube perimeter along skirts/bumpers
+    ctx.save();
+    ctx.shadowColor = 'rgba(255, 255, 255, 1.0)';
+    ctx.shadowBlur = 18;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(22, 22, 84, 212);
+    ctx.shadowBlur = 8;
+    ctx.lineWidth = 5;
+    ctx.strokeRect(22, 22, 84, 212);
+    ctx.restore();
+    return tagSharedTex(new THREE.CanvasTexture(c));
+  }
+
+  const p34OuterGlowTex = buildWideRgbSpillTex();
+  const p34SkirtHaloTex = buildRgbSkirtHaloTex();
+
+  // Styles for upper swatch blue labels & prominent 20K RGB Underglow chips
+  if (!document.getElementById('apex-part34-style')) {
+    const style = document.createElement('style');
+    style.id = 'apex-part34-style';
+    style.textContent = `
+      .p34-upper-hdr {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--text-dim);
+        margin-top: 7px;
+      }
+      .p34-upper-hdr.first {
+        margin-top: 0;
+      }
+      .p34-upper-hdr.cyan-lbl > span:first-child {
+        color: var(--cyan);
+      }
+      .p34-blue-val {
+        font-size: 10px;
+        font-weight: 800;
+        color: var(--cyan);
+      }
+      .p34-rgb-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+        margin-top: 5px;
+      }
+      .p34-rgb-chip {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 8px;
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.055);
+        border: 1px solid rgba(0, 229, 255, 0.30);
+        cursor: pointer;
+        text-align: left;
+        transition: border-color 0.14s ease, background 0.14s ease, transform 0.08s ease;
+      }
+      .p34-rgb-chip:hover {
+        border-color: var(--cyan);
+        background: rgba(0, 229, 255, 0.12);
+      }
+      .p34-rgb-chip:active {
+        transform: scale(0.97);
+      }
+      .p34-rgb-chip.active {
+        border-color: var(--cyan);
+        background: rgba(0, 229, 255, 0.18);
+        box-shadow: 0 0 10px rgba(0, 229, 255, 0.25);
+      }
+      .p34-rgb-chip.previewing {
+        border-color: var(--amber);
+        background: rgba(255, 183, 3, 0.15);
+      }
+      .p34-rgb-chip:focus-visible {
+        outline: 2px solid var(--cyan);
+        outline-offset: 2px;
+      }
+      .p34-rgb-orb {
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        flex-shrink: 0;
+        border: 1.5px solid rgba(255, 255, 255, 0.55);
+        box-shadow: 0 0 8px rgba(0, 229, 255, 0.45);
+      }
+      .p34-rgb-meta {
+        min-width: 0;
+        flex: 1;
+      }
+      .p34-rgb-name {
+        font-size: 11px;
+        font-weight: 800;
+        color: var(--text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .p34-rgb-sub {
+        font-size: 9px;
+        font-weight: 800;
+        color: var(--amber);
+      }
+      .p34-rgb-chip.active .p34-rgb-sub {
+        color: var(--cyan);
+      }
+    `;
+    document.head?.appendChild(style);
+  }
+
+  // Shared internal state used across Parts 2–4
+  const extraSpoilerTrackers = new WeakMap();
+  const rgbHaloTrackers = new WeakMap();
+  const rgbScratchCol = new THREE.Color();
+  const rgbSecondaryCol = new THREE.Color();
+  let activeRgbPreviewId = null;
+  let lastP34CarId = null;
+
+  // --- END PART 1 OF 4 (PASTE PART 2 DIRECTLY BELOW) ---
+  // -------------------------------------------------------------------------
+  // 2. EXTRA 3D SPOILERS (3 = SWAN-NECK, 4 = TWIN-PYLON)
+  // -------------------------------------------------------------------------
+  function attachExtraSpoilers(root, carId, isGarage) {
+    if (!root || !root.userData || !root.userData.bodyGroup || !root.userData.dims) return;
+    const cust = sanitizeCarPart34(carId);
+    const spoilerVal = cust ? Number(cust.spoiler || 0) : 0;
+    const bodyGroup = root.userData.bodyGroup;
+
+    // Dispose any previous extra spoiler group on this vehicle cleanly
+    const prevGrp = extraSpoilerTrackers.get(root);
+    if (prevGrp) {
+      bodyGroup.remove(prevGrp);
+      if (typeof disposeObject3D === 'function') disposeObject3D(prevGrp);
+      extraSpoilerTrackers.delete(root);
+    }
+
+    if (spoilerVal !== 3 && spoilerVal !== 4) return;
+
+    const spec = (typeof VEHICLES !== 'undefined' && Array.isArray(VEHICLES))
+      ? VEHICLES.find(v => v.id === carId)
+      : null;
+    const d = root.userData.dims;
+    const style = (spec && spec.style) || 'coupe';
+
+    let hl = d.l * 0.5;
+    let deckY = d.wheelR * 2 + 0.275;
+    if (typeof VehicleFactory.buildBodySilhouette === 'function') {
+      const prof = VehicleFactory.buildBodySilhouette(d, style);
+      if (prof && prof.cfg) {
+        hl = prof.hl;
+        deckY = prof.cfg.deckY;
+      }
+    }
+
+    const lepm = isLepmOn();
+    const lepmRace = lepm && !isGarage;
+    const envBoost = isGarage ? 1.15 : 1.0;
+    const castShad = !lepm && SAVE.settings && SAVE.settings.graphics !== 'low';
+    const vCache = window.__ApexMatSys && window.__ApexMatSys.cache && window.__ApexMatSys.cache.vehicle;
+    const sharedCarbon = (typeof SharedAssets !== 'undefined' && SharedAssets.tex && SharedAssets.tex.carbon) || null;
+
+    const carbonMat = new THREE.MeshStandardMaterial({
+      map: sharedCarbon,
+      color: 0xffffff,
+      metalness: lepmRace ? 0.24 : 0.36,
+      roughness: lepmRace ? 0.38 : (lepm ? 0.30 : 0.90),
+      envMapIntensity: lepmRace ? 0.0 : (1.38 * envBoost)
+    });
+    if (!lepm && vCache && vCache.carbonSet) {
+      carbonMat.normalMap = vCache.carbonSet.normalTex;
+      carbonMat.normalScale = new THREE.Vector2(0.58, 0.58);
+      carbonMat.roughnessMap = vCache.carbonSet.roughTex;
+    }
+
+    let accentColHex = '#00e5ff';
+    if (cust && typeof cust.accent === 'string' && cust.accent.trim()) {
+      accentColHex = cust.accent;
+    }
+    const accentMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(accentColHex),
+      metalness: lepmRace ? 0.24 : 0.68,
+      roughness: lepmRace ? 0.34 : 0.19,
+      envMapIntensity: lepmRace ? 0.0 : (1.45 * envBoost)
+    });
+    if (!lepm && vCache && vCache.paintFlakeNormal) {
+      accentMat.normalMap = vCache.paintFlakeNormal;
+      accentMat.normalScale = new THREE.Vector2(0.06, 0.06);
+    }
+
+    const wingZ = hl - 0.24;
+    const grp = new THREE.Group();
+
+    if (spoilerVal === 3) {
+      // Option 3: GT3 Top-Mounted Swan-Neck Aero Wing
+      const wingW = d.w * 1.10;
+      const wingY = deckY + 0.37;
+
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(wingW, 0.044, 0.28), carbonMat);
+      blade.position.set(0, wingY, wingZ);
+      blade.rotation.x = -0.10;
+      blade.castShadow = castShad;
+      grp.add(blade);
+
+      // Trailing-edge accent Gurney flap
+      const gurney = new THREE.Mesh(new THREE.BoxGeometry(wingW * 0.98, 0.032, 0.032), accentMat);
+      gurney.position.set(0, wingY + 0.026, wingZ + 0.125);
+      grp.add(gurney);
+
+      [-1, 1].forEach(s => {
+        // Swept aerodynamic endplates
+        const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.24, 0.36), accentMat);
+        endplate.position.set(s * wingW * 0.5, wingY - 0.01, wingZ);
+        endplate.castShadow = castShad;
+        grp.add(endplate);
+
+        // Top-mounted gooseneck hanger (riser -> overhead arch -> top clamp)
+        const px = s * d.w * 0.24;
+        const riser = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.46, 0.11), carbonMat);
+        riser.position.set(px, deckY + 0.22, wingZ - 0.12);
+        riser.rotation.x = 0.10;
+        riser.castShadow = castShad;
+
+        const arch = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.046, 0.19), carbonMat);
+        arch.position.set(px, wingY + 0.082, wingZ - 0.035);
+
+        const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.09, 0.085), accentMat);
+        clamp.position.set(px, wingY + 0.036, wingZ + 0.02);
+
+        grp.add(riser, arch, clamp);
+      });
+    } else if (spoilerVal === 4) {
+      // Option 4: Dual-Element Twin-Pylon Bi-Plane Wing
+      const wingW = d.w * 1.12;
+      const lowerY = deckY + 0.22;
+      const upperY = deckY + 0.39;
+
+      const lowerBlade = new THREE.Mesh(new THREE.BoxGeometry(wingW, 0.042, 0.25), carbonMat);
+      lowerBlade.position.set(0, lowerY, wingZ - 0.03);
+      lowerBlade.rotation.x = -0.08;
+      lowerBlade.castShadow = castShad;
+
+      const upperBlade = new THREE.Mesh(new THREE.BoxGeometry(wingW * 1.02, 0.040, 0.21), accentMat);
+      upperBlade.position.set(0, upperY, wingZ + 0.05);
+      upperBlade.rotation.x = -0.17;
+      upperBlade.castShadow = castShad;
+
+      grp.add(lowerBlade, upperBlade);
+
+      [-1, 1].forEach(s => {
+        // Tall full-height dual-plane side endplates
+        const sidePlate = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.31, 0.40), carbonMat);
+        sidePlate.position.set(s * wingW * 0.5, deckY + 0.30, wingZ + 0.01);
+        sidePlate.castShadow = castShad;
+        grp.add(sidePlate);
+
+        const trimBar = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.04, 0.38), accentMat);
+        trimBar.position.set(s * wingW * 0.5, deckY + 0.43, wingZ + 0.01);
+        grp.add(trimBar);
+
+        // Wide-stance twin structural pylons + diagonal braces
+        const px = s * d.w * 0.34;
+        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.42, 0.14), carbonMat);
+        pylon.position.set(px, deckY + 0.20, wingZ);
+        pylon.castShadow = castShad;
+
+        const brace = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.26, 0.05), carbonMat);
+        brace.position.set(px, deckY + 0.11, wingZ - 0.11);
+        brace.rotation.x = 0.58;
+
+        grp.add(pylon, brace);
+      });
+    }
+
+    bodyGroup.add(grp);
+    extraSpoilerTrackers.set(root, grp);
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. PROMINENT DUAL-LAYER 20K RGB UNDERGLOW RIG & REAL-TIME ANIMATOR
+  // -------------------------------------------------------------------------
+  function sampleRgbColors(mode, timeSec, studioMode, outPrimary, outSecondary) {
+    if (mode === 'pulse') {
+      const rawWave = 0.5 + 0.5 * Math.sin(timeSec * 5.2);
+      const shaped = Math.pow(rawWave, 1.35);
+      const hue = ((timeSec * 0.18) % 1 + 1) % 1;
+      const hue2 = (hue + 0.08) % 1;
+      const lumA = studioMode ? (0.38 + shaped * 0.14) : (0.38 + shaped * 0.24);
+      const lumB = studioMode ? (0.42 + shaped * 0.14) : (0.48 + shaped * 0.22);
+      outPrimary.setHSL(hue, 1.0, lumA);
+      outSecondary.setHSL(hue2, 1.0, lumB);
+      return shaped;
+    }
+
+    const hue = ((timeSec * 0.36) % 1 + 1) % 1;
+    const hue2 = (hue + 0.14) % 1;
+    const lum = studioMode ? 0.45 : 0.54;
+    outPrimary.setHSL(hue, 1.0, lum);
+    outSecondary.setHSL(hue2, 1.0, studioMode ? 0.42 : 0.58);
+    return 0.5 + 0.5 * Math.sin(timeSec * 3.2);
+  }
+
+  function ensureRgbHaloMesh(root) {
+    const existing = rgbHaloTrackers.get(root);
+    if (existing && existing.parent === root) return existing;
+
+    const ud = root && root.userData;
+    const glowMesh = ud && ud.underglowMesh;
+    if (!glowMesh) return null;
+
+    const d = ud.dims || { w: 1.9, l: 4.5 };
+    const haloMat = new THREE.MeshBasicMaterial({
+      map: p34SkirtHaloTex,
+      color: new THREE.Color(0x00e5ff),
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const haloMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(d.w * 1.56, d.l * 1.28),
+      haloMat
+    );
+    haloMesh.rotation.x = -Math.PI / 2;
+    haloMesh.position.y = glowMesh.position.y + 0.003;
+    haloMesh.visible = false;
+    root.add(haloMesh);
+    rgbHaloTrackers.set(root, haloMesh);
+    return haloMesh;
+  }
+
+  function captureGlowBase(glowMesh) {
+    if (glowMesh.userData.__p34Base) return glowMesh.userData.__p34Base;
+    const mat = glowMesh.material;
+    const base = {
+      x: glowMesh.scale.x,
+      y: glowMesh.scale.y,
+      map: mat ? mat.map : null,
+      blending: mat ? mat.blending : THREE.AdditiveBlending,
+      opacity: mat ? mat.opacity : 0.74
+    };
+    glowMesh.userData.__p34Base = base;
+    return base;
+  }
+
+  function updateLiveRgbUnderglow(root, glowId, isGarage, timeSec) {
+    if (!root || !root.userData || !root.userData.underglowMesh) return;
+    const def = getRgbGlowDef(glowId);
+    if (!def) return;
+
+    const glowMesh = root.userData.underglowMesh;
+    const mat = glowMesh.material;
+    const base = captureGlowBase(glowMesh);
+    const haloMesh = ensureRgbHaloMesh(root);
+    const studio = isGarage && isStudioRoom();
+    const desiredBlend = studio ? THREE.NormalBlending : THREE.AdditiveBlending;
+
+    glowMesh.visible = true;
+    if (mat) {
+      let dirty = false;
+      if (mat.map !== p34OuterGlowTex) { mat.map = p34OuterGlowTex; dirty = true; }
+      if (mat.blending !== desiredBlend) { mat.blending = desiredBlend; dirty = true; }
+      if (dirty) mat.needsUpdate = true;
+    }
+
+    const wave = sampleRgbColors(def.mode, timeSec, studio, rgbScratchCol, rgbSecondaryCol);
+
+    if (def.mode === 'pulse') {
+      const pulseScale = 0.92 + 0.24 * wave;
+      glowMesh.scale.set(base.x * 1.54 * pulseScale, base.y * 1.36 * pulseScale, 1);
+      if (mat) {
+        mat.color.copy(rgbScratchCol);
+        mat.opacity = studio ? (0.48 + 0.36 * wave) : (0.58 + 0.40 * wave);
+      }
+      if (haloMesh && haloMesh.material) {
+        haloMesh.visible = true;
+        haloMesh.scale.set(0.96 + 0.14 * wave, 0.96 + 0.14 * wave, 1);
+        if (haloMesh.material.blending !== desiredBlend) {
+          haloMesh.material.blending = desiredBlend;
+          haloMesh.material.needsUpdate = true;
+        }
+        haloMesh.material.color.copy(rgbSecondaryCol);
+        haloMesh.material.opacity = studio ? (0.58 + 0.34 * wave) : (0.68 + 0.32 * wave);
+      }
+    } else {
+      const breathe = 1.0 + 0.045 * (wave * 2 - 1);
+      glowMesh.scale.set(base.x * 1.58 * breathe, base.y * 1.38 * breathe, 1);
+      if (mat) {
+        mat.color.copy(rgbScratchCol);
+        mat.opacity = studio ? 0.80 : 0.92;
+      }
+      if (haloMesh && haloMesh.material) {
+        haloMesh.visible = true;
+        haloMesh.scale.set(1.0 + 0.03 * (wave * 2 - 1), 1.0 + 0.03 * (wave * 2 - 1), 1);
+        if (haloMesh.material.blending !== desiredBlend) {
+          haloMesh.material.blending = desiredBlend;
+          haloMesh.material.needsUpdate = true;
+        }
+        haloMesh.material.color.copy(rgbSecondaryCol);
+        haloMesh.material.opacity = studio ? 0.88 : 0.98;
+      }
+    }
+  }
+
+  function applyUnderglowLook(root, carId, isGarage) {
+    if (!root || !root.userData || !root.userData.underglowMesh) return;
+    const cust = sanitizeCarPart34(carId);
+    const glowMesh = root.userData.underglowMesh;
+    const mat = glowMesh.material;
+    const base = captureGlowBase(glowMesh);
+    const haloMesh = rgbHaloTrackers.get(root) || null;
+    const glowVal = (isGarage && activeRgbPreviewId)
+      ? activeRgbPreviewId
+      : ((cust && cust.underglow) || 'none');
+
+    if (!glowVal || glowVal === 'none') {
+      glowMesh.visible = false;
+      glowMesh.scale.set(base.x, base.y, 1);
+      if (haloMesh) haloMesh.visible = false;
+      return;
+    }
+
+    if (getRgbGlowDef(glowVal)) {
+      updateLiveRgbUnderglow(root, glowVal, isGarage, performance.now() * 0.001);
+      return;
+    }
+
+    // Standard single-colour underglow (restore exact baseline texture, scale & blending)
+    if (haloMesh) haloMesh.visible = false;
+    glowMesh.visible = true;
+    glowMesh.scale.set(base.x, base.y, 1);
+    if (mat) {
+      let dirty = false;
+      if (mat.map !== base.map) { mat.map = base.map; dirty = true; }
+      if (mat.blending !== base.blending) { mat.blending = base.blending; dirty = true; }
+      try {
+        mat.color.set(glowVal);
+      } catch (_) {
+        mat.color.setHex(0x00e5ff);
+      }
+      mat.opacity = base.opacity;
+      if (dirty) mat.needsUpdate = true;
+    }
+  }
+
+  // --- END PART 2 OF 4 (PASTE PART 3 DIRECTLY BELOW) ---
+  // -------------------------------------------------------------------------
+  // 4. CORE BUILD SHIELDING, ANIMATION LOOP & LIFECYCLE HOOKS
+  // -------------------------------------------------------------------------
+  function afterMaybePromise(res, fn) {
+    if (res && typeof res.then === 'function') {
+      return res.then(val => { fn(); return val; });
+    }
+    fn();
+    return res;
+  }
+
+  function resolveVehicleId(carId) {
+    if (typeof VEHICLES !== 'undefined' && Array.isArray(VEHICLES) && VEHICLES.length) {
+      const found = VEHICLES.find(v => v && v.id === carId);
+      return found ? found.id : VEHICLES[0].id;
+    }
+    return carId;
+  }
+
+  function sanitizeAllCarsPart34() {
+    ensurePart34Store();
+    if (!SAVE.custom || typeof SAVE.custom !== 'object') return;
+    const keys = Object.keys(SAVE.custom);
+    for (let i = 0; i < keys.length; i++) {
+      sanitizeCarPart34(keys[i]);
+    }
+  }
+
+  function syncGlowTexAniso() {
+    const desired = isLepmOn() ? 1 : 4;
+    if (p34OuterGlowTex.anisotropy !== desired) {
+      p34OuterGlowTex.anisotropy = desired;
+      p34OuterGlowTex.needsUpdate = true;
+    }
+    if (p34SkirtHaloTex.anisotropy !== desired) {
+      p34SkirtHaloTex.anisotropy = desired;
+      p34SkirtHaloTex.needsUpdate = true;
+    }
+  }
+
+  function clearRgbPreview() {
+    if (!activeRgbPreviewId) return;
+    activeRgbPreviewId = null;
+    if (App.mode === 'garage' && App.garageCarMesh) {
+      applyUnderglowLook(App.garageCarMesh, App.garageSelectedCar || SAVE.selectedCar, true);
+    }
+  }
+
+  // Wrap VehicleFactory.buildGhost & VehicleFactory.build with safe Core shielding
+  let inGhostBuild = false;
+
+  if (typeof VehicleFactory.buildGhost === 'function' && !VehicleFactory.buildGhost.__apexPart34Wrapped) {
+    const origGhost = VehicleFactory.buildGhost;
+    const wrappedGhost = function () {
+      inGhostBuild = true;
+      try {
+        return origGhost.apply(this, arguments);
+      } finally {
+        inGhostBuild = false;
+      }
+    };
+    wrappedGhost.__apexPart34Wrapped = true;
+    VehicleFactory.buildGhost = wrappedGhost;
+  }
+
+  if (typeof VehicleFactory.build === 'function' && !VehicleFactory.build.__apexPart34Wrapped) {
+    const origBuild = VehicleFactory.build;
+    const wrappedBuild = function (carId, customOverride, options) {
+      if (customOverride) {
+        return origBuild.apply(this, arguments);
+      }
+
+      const resolvedId = resolveVehicleId(carId);
+      const isGarage = !!(options && options.isGarage);
+      const cust = sanitizeCarPart34(resolvedId);
+
+      let shielded = false;
+      let savedSpoiler = 0;
+      let savedGlow = 'none';
+
+      if (cust) {
+        savedSpoiler = cust.spoiler;
+        savedGlow = cust.underglow;
+        shielded = true;
+        // Prevent Core from building a clipping Street spoiler for options 3 & 4
+        if (savedSpoiler === 3 || savedSpoiler === 4) {
+          cust.spoiler = 0;
+        }
+        // Prevent Core from passing 'rgb_cycle' / 'rgb_pulse' into new THREE.Color()
+        if (isRgbGlowId(savedGlow)) {
+          cust.underglow = inGhostBuild ? 'none' : '#00e5ff';
+        }
+      }
+
+      let root;
+      try {
+        root = origBuild.apply(this, arguments);
+      } finally {
+        if (shielded && cust) {
+          cust.spoiler = savedSpoiler;
+          cust.underglow = savedGlow;
+        }
+      }
+
+      if (root) {
+        attachExtraSpoilers(root, resolvedId, isGarage);
+        if (!inGhostBuild) {
+          applyUnderglowLook(root, resolvedId, isGarage);
+        }
+      }
+      return root;
+    };
+    wrappedBuild.__apexPart34Wrapped = true;
+    VehicleFactory.build = wrappedBuild;
+  }
+
+  // Real-time RGB underglow animation in Garage & Race (respects pause & finish freezes)
+  if (typeof App.updateCameraAndHUD === 'function' && !App.updateCameraAndHUD.__apexPart34Wrapped) {
+    const origUpdateCam = App.updateCameraAndHUD;
+    const wrappedUpdateCam = function () {
+      const res = origUpdateCam.apply(this, arguments);
+      if (this.paused || this.raceFinished) return res;
+
+      const tSec = performance.now() * 0.001;
+      if (this.mode === 'garage' && this.garageCarMesh) {
+        const carId = this.garageSelectedCar || SAVE.selectedCar;
+        const cust = SAVE.custom && SAVE.custom[carId];
+        const glowId = activeRgbPreviewId || (cust && cust.underglow);
+        if (isRgbGlowId(glowId)) {
+          updateLiveRgbUnderglow(this.garageCarMesh, glowId, true, tSec);
+        }
+      } else if (this.mode === 'race' && this.player && this.player.mesh) {
+        const carId = this.player.carId || SAVE.selectedCar;
+        const cust = SAVE.custom && SAVE.custom[carId];
+        const glowId = cust && cust.underglow;
+        if (isRgbGlowId(glowId)) {
+          updateLiveRgbUnderglow(this.player.mesh, glowId, false, tSec);
+        }
+      }
+
+      return res;
+    };
+    wrappedUpdateCam.__apexPart34Wrapped = true;
+    App.updateCameraAndHUD = wrappedUpdateCam;
+  }
+
+  // Clear RGB preview only when switching to a DIFFERENT vehicle (preserves preview during paint edits)
+  if (typeof App.loadGarageVehicle === 'function' && !App.loadGarageVehicle.__apexPart34Wrapped) {
+    const origLoadCar = App.loadGarageVehicle;
+    const wrappedLoadCar = function (carId) {
+      if (lastP34CarId && lastP34CarId !== carId) {
+        activeRgbPreviewId = null;
+      }
+      lastP34CarId = carId;
+      const res = origLoadCar.apply(this, arguments);
+      if (this.garageCarMesh) {
+        applyUnderglowLook(this.garageCarMesh, carId, true);
+      }
+      return res;
+    };
+    wrappedLoadCar.__apexPart34Wrapped = true;
+    App.loadGarageVehicle = wrappedLoadCar;
+  }
+
+  // Re-sync underglow AFTER Showroom switches so White Studio NormalBlending applies immediately
+  if (typeof App.buildGarageScene === 'function' && !App.buildGarageScene.__apexPart34Wrapped) {
+    const origBuildGarage = App.buildGarageScene;
+    const wrappedBuildGarage = function () {
+      const res = origBuildGarage.apply(this, arguments);
+      return afterMaybePromise(res, () => {
+        syncGlowTexAniso();
+        if (this.garageCarMesh) {
+          applyUnderglowLook(this.garageCarMesh, this.garageSelectedCar || SAVE.selectedCar, true);
+        }
+      });
+    };
+    wrappedBuildGarage.__apexPart34Wrapped = true;
+    App.buildGarageScene = wrappedBuildGarage;
+  }
+
+  // Clear previews and re-sync player underglow + LEPM anisotropy after race start
+  if (typeof App.startRace === 'function' && !App.startRace.__apexPart34Wrapped) {
+    const origStartRace = App.startRace;
+    const wrappedStartRace = function () {
+      activeRgbPreviewId = null;
+      const res = origStartRace.apply(this, arguments);
+      return afterMaybePromise(res, () => {
+        syncGlowTexAniso();
+        if (this.player && this.player.mesh) {
+          applyUnderglowLook(this.player.mesh, this.player.carId || SAVE.selectedCar, false);
+        }
+      });
+    };
+    wrappedStartRace.__apexPart34Wrapped = true;
+    App.startRace = wrappedStartRace;
+  }
+
+  // Revert any unowned RGB preview cleanly when leaving Garage or switching Customise sub-tabs
+  if (typeof App.showScreen === 'function' && !App.showScreen.__apexPart34Wrapped) {
+    const origShowScreen = App.showScreen;
+    const wrappedShowScreen = function (id) {
+      if (id !== 'screen-garage') clearRgbPreview();
+      return origShowScreen.apply(this, arguments);
+    };
+    wrappedShowScreen.__apexPart34Wrapped = true;
+    App.showScreen = wrappedShowScreen;
+  }
+
+  if (window.__ApexCosmetics && Array.isArray(window.__ApexCosmetics.onClearPreviewHooks)) {
+    window.__ApexCosmetics.onClearPreviewHooks.push(clearRgbPreview);
+  }
+
+  // Sanitize imported/reset saves and keep LEPM/Graphics changes in sync
+  if (typeof App.syncSettingsUI === 'function' && !App.syncSettingsUI.__apexPart34Wrapped) {
+    const origSyncSettings = App.syncSettingsUI;
+    const wrappedSyncSettings = function () {
+      sanitizeAllCarsPart34();
+      syncGlowTexAniso();
+      return origSyncSettings.apply(this, arguments);
+    };
+    wrappedSyncSettings.__apexPart34Wrapped = true;
+    App.syncSettingsUI = wrappedSyncSettings;
+  }
+
+  document.addEventListener('change', e => {
+    if (!e.target) return;
+    if (e.target.id !== 'apex-lepm-toggle' && e.target.id !== 'set-graphics') return;
+    syncGlowTexAniso();
+    if (App.mode === 'garage' && App.garageCarMesh) {
+      const cid = App.garageSelectedCar || SAVE.selectedCar;
+      attachExtraSpoilers(App.garageCarMesh, cid, true);
+      applyUnderglowLook(App.garageCarMesh, cid, true);
+    } else if (App.mode === 'race' && App.player && App.player.mesh) {
+      const cid = App.player.carId || SAVE.selectedCar;
+      attachExtraSpoilers(App.player.mesh, cid, false);
+      applyUnderglowLook(App.player.mesh, cid, false);
+    }
+  });
+
+  // --- END PART 3 OF 4 (PASTE PART 4 DIRECTLY BELOW) ---
+  // -------------------------------------------------------------------------
+  // 5. GARAGE UI: BLUE UPPER LABELS, 5-OPTION SPOILER & 20K RGB GLOW SHOP
+  // -------------------------------------------------------------------------
+  function enhanceCustomiseTab() {
+    const custEl = document.getElementById('garage-tab-custom');
+    if (!custEl) return;
+
+    const COS = window.__ApexCosmetics;
+    if (COS && COS.activeSubTab && COS.activeSubTab !== 'paint') return;
+
+    const carId = App.garageSelectedCar;
+    if (!carId || !Array.isArray(SAVE.ownedCars) || !SAVE.ownedCars.includes(carId)) return;
+
+    const store = ensurePart34Store();
+    const cust = sanitizeCarPart34(carId);
+    if (!cust) return;
+
+    const host = custEl.querySelector('.cos-tab-body') || custEl;
+
+    // A. Add live blue readout labels to all 5 upper swatch rows
+    const upperRows = [
+      { rowId: '#sw-primary',   key: 'primary',    label: 'Primary Paint',          isFirst: true,  cyanTitle: false, format: getColourLabel },
+      { rowId: '#sw-secondary', key: 'secondary',  label: 'Trim / Secondary Paint', isFirst: false, cyanTitle: false, format: getColourLabel },
+      { rowId: '#sw-accent',    key: 'accent',     label: 'Accent / Stripe Colour', isFirst: false, cyanTitle: false, format: getColourLabel },
+      { rowId: '#sw-wheel',     key: 'wheelColor', label: 'Wheel Colour',           isFirst: false, cyanTitle: false, format: getColourLabel },
+      { rowId: '#sw-underglow', key: 'underglow',  label: 'Neon Underglow',         isFirst: false, cyanTitle: true,  format: getUnderglowLabel }
+    ];
+
+    let glowValLabelEl = null;
+
+    for (let i = 0; i < upperRows.length; i++) {
+      const cfg = upperRows[i];
+      const row = host.querySelector(cfg.rowId);
+      if (!row || !row.parentElement) continue;
+
+      const curVal = (cfg.key === 'underglow' && activeRgbPreviewId) ? activeRgbPreviewId : cust[cfg.key];
+      const displayText = cfg.format(curVal);
+      const prevEl = row.previousElementSibling;
+
+      if (prevEl && prevEl.classList && prevEl.classList.contains('p34-upper-hdr')) {
+        const valEl = prevEl.querySelector('.p34-blue-val');
+        if (valEl) valEl.textContent = displayText;
+        if (cfg.key === 'underglow') glowValLabelEl = valEl;
+        continue;
+      }
+
+      // Replace Core's unclassed plain label div cleanly without disturbing any other element
+      if (prevEl && prevEl.tagName === 'DIV' && !prevEl.id && !prevEl.className) {
+        prevEl.remove();
+      }
+
+      const hdr = document.createElement('div');
+      hdr.className = 'p34-upper-hdr' +
+        (cfg.isFirst ? ' first' : '') +
+        (cfg.cyanTitle ? ' cyan-lbl' : '');
+
+      const left = document.createElement('span');
+      left.textContent = cfg.label;
+
+      const right = document.createElement('span');
+      right.className = 'p34-blue-val';
+      right.textContent = displayText;
+
+      hdr.append(left, right);
+      row.parentElement.insertBefore(hdr, row);
+      if (cfg.key === 'underglow') glowValLabelEl = right;
+    }
+
+    // B. Upgrade Spoiler cycle button to all 5 options (None, Street, GT Wing, Swan-Neck, Twin-Pylon)
+    const spoilerBtn = host.querySelector('#btn-cyc-spoiler');
+    if (spoilerBtn) {
+      spoilerBtn.textContent = `Spoiler: ${SPOILER_NAMES[cust.spoiler]}`;
+      spoilerBtn.onclick = () => {
+        const keepFocus = document.activeElement === spoilerBtn;
+        if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+        cust.spoiler = (cust.spoiler + 1) % SPOILER_NAMES.length;
+        if (typeof persistSave === 'function') persistSave();
+        App.loadGarageVehicle(carId);
+        App.renderGarage();
+        if (keepFocus) {
+          const nextBtn = document.querySelector('#garage-tab-custom #btn-cyc-spoiler');
+          if (nextBtn && typeof nextBtn.focus === 'function') {
+            nextBtn.focus({ preventScroll: true });
+          }
+        }
+      };
+    }
+
+    // C. Add prominent 20,000 CR RGB Underglow selector right under #sw-underglow
+    const glowRow = host.querySelector('#sw-underglow');
+    if (!glowRow) return;
+
+    const oldWrap = host.querySelector('#p34-rgb-wrap');
+    if (oldWrap) oldWrap.remove();
+
+    const stockSwatches = Array.from(glowRow.querySelectorAll('.swatch'));
+    const stockList = (typeof UNDERGLOW_SWATCHES !== 'undefined' && Array.isArray(UNDERGLOW_SWATCHES))
+      ? UNDERGLOW_SWATCHES
+      : ['none', '#00e5ff', '#e63946', '#ffb703', '#22c55e', '#a855f7', '#ffffff'];
+
+    const syncStockSwatches = () => {
+      const effectiveVal = activeRgbPreviewId || cust.underglow;
+      for (let i = 0; i < stockSwatches.length; i++) {
+        const isMatch = !activeRgbPreviewId && stockList[i] === effectiveVal;
+        stockSwatches[i].classList.toggle('active', isMatch);
+      }
+      if (glowValLabelEl) {
+        glowValLabelEl.textContent = getUnderglowLabel(effectiveVal);
+      }
+    };
+
+    // Ensure clicking any standard underglow swatch clears pending RGB preview BEFORE Core onclick runs
+    for (let i = 0; i < stockSwatches.length; i++) {
+      const sw = stockSwatches[i];
+      const origSwClick = sw.onclick;
+      sw.onclick = function (ev) {
+        activeRgbPreviewId = null;
+        if (typeof origSwClick === 'function') {
+          origSwClick.call(this, ev);
+        }
+      };
+    }
+
+    const wrap = document.createElement('div');
+    wrap.id = 'p34-rgb-wrap';
+
+    const rgbHdr = document.createElement('div');
+    rgbHdr.className = 'p34-upper-hdr cyan-lbl';
+    const rgbTitle = document.createElement('span');
+    rgbTitle.textContent = '20K RGB Underglow';
+    const rgbTag = document.createElement('span');
+    rgbTag.className = 'p34-blue-val';
+    rgbTag.textContent = 'HIGH-OUTPUT';
+    rgbHdr.append(rgbTitle, rgbTag);
+
+    const grid = document.createElement('div');
+    grid.className = 'p34-rgb-grid';
+
+    const renderChipsAndBuyBox = (focusRgbId = null) => {
+      grid.innerHTML = '';
+      const oldBox = wrap.querySelector('.p34-rgb-buy');
+      if (oldBox) oldBox.remove();
+
+      syncStockSwatches();
+
+      for (let i = 0; i < RGB_GLOW_MODES.length; i++) {
+        const item = RGB_GLOW_MODES[i];
+        const ownedGlow = store.rgbGlow.includes(item.id);
+        const isPrev = activeRgbPreviewId === item.id;
+        const isAct = !activeRgbPreviewId && cust.underglow === item.id;
+
+        const chip = document.createElement('div');
+        chip.className = 'p34-rgb-chip' +
+          (isAct ? ' active' : '') +
+          (isPrev ? ' previewing' : '');
+        chip.tabIndex = 0;
+        chip.setAttribute('role', 'button');
+        chip.setAttribute('aria-pressed', (isAct || isPrev) ? 'true' : 'false');
+        chip.dataset.p34Rgb = item.id;
+
+        let sub = `${item.price.toLocaleString()} CR`;
+        if (isAct) sub = 'ACTIVE';
+        else if (isPrev) sub = 'PREVIEWING';
+        else if (ownedGlow) sub = 'OWNED';
+
+        chip.innerHTML = `
+          <span class="p34-rgb-orb" style="background:${item.swatchCss};"></span>
+          <div class="p34-rgb-meta">
+            <div class="p34-rgb-name">${item.name}</div>
+            <div class="p34-rgb-sub mono">${sub}</div>
+          </div>
+        `;
+
+        const activateChip = (fromKeyboard) => {
+          if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+          if (ownedGlow) {
+            activeRgbPreviewId = null;
+            cust.underglow = item.id;
+            if (typeof persistSave === 'function') persistSave();
+          } else {
+            activeRgbPreviewId = item.id;
+          }
+          if (App.garageCarMesh) applyUnderglowLook(App.garageCarMesh, carId, true);
+          renderChipsAndBuyBox(fromKeyboard ? item.id : null);
+        };
+
+        chip.onclick = () => activateChip(false);
+        chip.onkeydown = e => {
+          if (e.code === 'Enter' || e.code === 'Space') {
+            e.preventDefault();
+            e.stopPropagation();
+            activateChip(true);
+          }
+        };
+
+        grid.appendChild(chip);
+      }
+
+      if (activeRgbPreviewId && !store.rgbGlow.includes(activeRgbPreviewId)) {
+        const def = getRgbGlowDef(activeRgbPreviewId);
+        if (def) {
+          const box = document.createElement('div');
+          box.className = 'cos-buy-box p34-rgb-buy';
+
+          const titleEl = document.createElement('div');
+          titleEl.className = 'cos-buy-title';
+          titleEl.innerHTML = `<span>LIVE PREVIEW: ${def.name.toUpperCase()}</span><span class="mono">${def.price.toLocaleString()} CR</span>`;
+
+          const descEl = document.createElement('div');
+          descEl.className = 'cos-buy-desc';
+          descEl.textContent = `${def.desc} Unlocks permanently for all vehicles.`;
+
+          const actions = document.createElement('div');
+          actions.className = 'cos-buy-actions';
+
+          const buyBtn = document.createElement('button');
+          buyBtn.type = 'button';
+          buyBtn.className = 'btn btn-sm btn-amber';
+          buyBtn.style.flex = '1';
+          if (SAVE.credits < def.price) {
+            buyBtn.textContent = `NEED ${def.price.toLocaleString()} CR`;
+            buyBtn.disabled = true;
+          } else {
+            buyBtn.textContent = `BUY (${def.price.toLocaleString()} CR)`;
+            buyBtn.onclick = () => {
+              if (SAVE.credits < def.price || store.rgbGlow.includes(def.id)) return;
+              SAVE.credits -= def.price;
+              store.rgbGlow.push(def.id);
+              cust.underglow = def.id;
+              activeRgbPreviewId = null;
+              if (typeof persistSave === 'function') persistSave();
+              if (typeof App.syncCredits === 'function') App.syncCredits();
+              if (typeof AudioEngine !== 'undefined') AudioEngine.playTone?.(740, 0.24, 'triangle', 0.2, 980);
+              if (typeof showToast === 'function') showToast(`Unlocked ${def.name}!`);
+              if (App.garageCarMesh) applyUnderglowLook(App.garageCarMesh, carId, true);
+              renderChipsAndBuyBox(def.id);
+            };
+          }
+
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'btn btn-sm';
+          cancelBtn.textContent = 'Cancel';
+          cancelBtn.onclick = () => {
+            if (typeof AudioEngine !== 'undefined') AudioEngine.playClick?.();
+            activeRgbPreviewId = null;
+            if (App.garageCarMesh) applyUnderglowLook(App.garageCarMesh, carId, true);
+            renderChipsAndBuyBox(null);
+          };
+
+          actions.append(buyBtn, cancelBtn);
+          box.append(titleEl, descEl, actions);
+          wrap.appendChild(box);
+        }
+      }
+
+      if (focusRgbId) {
+        const targetChip = grid.querySelector(`.p34-rgb-chip[data-p34-rgb="${focusRgbId}"]`);
+        if (targetChip && typeof targetChip.focus === 'function') {
+          targetChip.focus({ preventScroll: true });
+        }
+      }
+    };
+
+    wrap.append(rgbHdr, grid);
+    glowRow.insertAdjacentElement('afterend', wrap);
+    renderChipsAndBuyBox(null);
+  }
+
+  if (typeof App.renderGarage === 'function' && !App.renderGarage.__apexPart34Wrapped) {
+    const origRenderGarage = App.renderGarage;
+    const wrappedRenderGarage = function () {
+      ensurePart34Store();
+      const res = origRenderGarage.apply(this, arguments);
+      enhanceCustomiseTab();
+      return res;
+    };
+    wrappedRenderGarage.__apexPart34Wrapped = true;
+    App.renderGarage = wrappedRenderGarage;
+  }
+
+  // Safe startup sync (no-op if boot() is deferred at the bottom of the script)
+  sanitizeAllCarsPart34();
+  syncGlowTexAniso();
+  if (App.mode === 'garage' && App.garageCarMesh) {
+    const cid = App.garageSelectedCar || SAVE.selectedCar;
+    lastP34CarId = cid;
+    attachExtraSpoilers(App.garageCarMesh, cid, true);
+    applyUnderglowLook(App.garageCarMesh, cid, true);
+    if (document.getElementById('screen-garage')?.classList.contains('active')) {
+      enhanceCustomiseTab();
+    }
+  }
+
+  console.info('[ApexPart34] Upper swatch blue labels, +2 spoilers & 20K RGB underglow installed.');
+})();
+    
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', boot);
     } else {
