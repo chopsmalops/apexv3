@@ -7927,11 +7927,8 @@
       requestAnimationFrame(animate);
     }
 
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', boot);
-    } else {
-      boot();
-    }
+    App.bindUI();
+    App.bindUI = () => {};
 
 /* =========================================================================
    13. KBM QOL: GARAGE KEYS, CLEAN HUD, SETUP RECORDS & PAUSE EXTRAS
@@ -9740,7 +9737,7 @@
   };
 
   // Upgrade TrackBuilder.build to attach aligned terrain bump, roughness & Caldera emissive maps
-  if (typeof TrackBuilder !== 'undefined' && typeof TrackBuilder.build === 'function' && !TrackBuilder.build.__apexHdTexPart2Wrapped) {
+  if (false && typeof TrackBuilder !== 'undefined' && typeof TrackBuilder.build === 'function' && !TrackBuilder.build.__apexHdTexPart2Wrapped) {
     const origBuild = TrackBuilder.build;
     const wrappedBuild = function (circuitId, quality, isRain) {
       const cid = Object.prototype.hasOwnProperty.call(GROUND_MAT_CFG, circuitId) ? circuitId : 'coastline';
@@ -21524,8 +21521,13 @@
   }
 
   console.info('[ApexFix32] Audit bugfix patch installed cleanly.');
+
 })();
-    
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', boot);
+    } else {
+      boot();
+    }
   })();
   </script>
 </body>
