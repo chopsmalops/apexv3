@@ -24951,11 +24951,9 @@
   console.info('[ApexPart35] 50K Aerial Car Sign & Secret 150K Vektor-00 Prototype installed.');
 })();
     /* =========================================================================
-36. TRACKSIDE INSTANCED-MESH BATCHING & STATIC MATRIX FREEZING
-    Collapses repeated static track props (posts, trees, streetlamps,
-    buildings, tyre barriers, signs, cliffs, piers, etc.) into GPU
-    InstancedMesh batches and disables matrixAutoUpdate on static scenery.
-    LEPM-safe (preserves visibility, anisotropy & zero-leak disposal).
+36. TRACKSIDE INSTANCED-MESH BATCHING & STATIC MATRIX FREEZING (FIXED)
+    Collapses repeated static track props into GPU InstancedMesh batches,
+    freezes static world matrices, and respects Section 37's circuit cache.
    ========================================================================= */
 (() => {
   'use strict';
@@ -24971,16 +24969,16 @@
   const TAU = Math.PI * 2;
   const _instMat = new THREE.Matrix4();
   const _dimScaleMat = new THREE.Matrix4();
-  let activeInstancedMeshes = [];
 
-  function disposeTrackedInstances() {
-    for (let i = 0; i < activeInstancedMeshes.length; i++) {
-      const im = activeInstancedMeshes[i];
-      if (im && typeof im.dispose === 'function') {
-        im.dispose();
-      }
+  function disposeSceneInstances(node) {
+    if (!node || node.userData?.__apexKeepCached) return;
+    if (node.isInstancedMesh && typeof node.dispose === 'function') {
+      node.dispose();
     }
-    activeInstancedMeshes = [];
+    const children = node.children;
+    for (let i = 0; i < children.length; i++) {
+      disposeSceneInstances(children[i]);
+    }
   }
 
   function getMaterialKey(mat) {
@@ -24994,9 +24992,8 @@
     return 'S:' + (mat ? mat.uuid : 'null');
   }
 
-  // Returns a plain THREE.BufferGeometry (type === 'BufferGeometry') so:
-  // 1) Section 25 LEPM never mis-culls an entire instanced batch by local origin
-  // 2) Section 0 disposeObject3D cleanly frees the batch geometry on scene clear
+  // Plain BufferGeometry (type === 'BufferGeometry') prevents Section 25 LEPM
+  // from mis-culling an entire InstancedMesh batch at local origin (0, 0, 0).
   function cloneToPlainBufferGeo(srcGeo) {
     const bg = new THREE.BufferGeometry();
     const attrs = srcGeo.attributes;
@@ -25019,8 +25016,6 @@
     return bg;
   }
 
-  // Unit-normalizes common primitives (e.g. varied Nightfall buildings, cliffs,
-  // mountains, skyline towers) so differing dimensions batch into 1 draw call.
   function classifyGeometry(geo) {
     const p = geo.parameters;
 
@@ -25125,10 +25120,9 @@
     markAnimated(anim.ash?.points);
     markAnimated(anim.embers?.points);
 
-    // Ensure all world matrices are current before baking into InstancedMesh
     group.updateMatrixWorld(true);
 
-    // 2. Gather repeated static prop meshes into geometry+material buckets
+    // 2. Gather repeated leaf static prop meshes into geometry+material buckets
     const buckets = new Map();
 
     const walkCollect = (obj, parentVisible) => {
@@ -25139,6 +25133,7 @@
       if (
         obj.isMesh &&
         !obj.isInstancedMesh &&
+        obj.children.length === 0 &&
         obj.geometry &&
         obj.material &&
         obj.geometry.type !== 'BufferGeometry' &&
@@ -25146,7 +25141,7 @@
       ) {
         const info = classifyGeometry(obj.geometry);
         const matKey = getMaterialKey(obj.material);
-        const key = `${info.key}|${matKey}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}`;
+        const key = `${info.key}|${matKey}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${obj.renderOrder || 0}`;
 
         let bucket = buckets.get(key);
         if (!bucket) {
@@ -25155,6 +25150,7 @@
             material: obj.material,
             castShadow: obj.castShadow,
             receiveShadow: obj.receiveShadow,
+            renderOrder: obj.renderOrder || 0,
             items: []
           };
           buckets.set(key, bucket);
@@ -25189,7 +25185,8 @@
       instMesh.name = 'InstancedPropBatch';
       instMesh.castShadow = bucket.castShadow;
       instMesh.receiveShadow = bucket.receiveShadow;
-      instMesh.frustumCulled = false; // Instances span the whole circuit
+      instMesh.renderOrder = bucket.renderOrder;
+      instMesh.frustumCulled = false;
 
       for (let i = 0; i < items.length; i++) {
         const { mesh, scale } = items[i];
@@ -25214,12 +25211,11 @@
       instMesh.matrixAutoUpdate = false;
 
       group.add(instMesh);
-      activeInstancedMeshes.push(instMesh);
       mergedMeshCount += items.length;
       batchCount++;
     });
 
-    // 4. Prune empty static wrapper groups (e.g. signGrp, bGrp, cGrp) bottom-up
+    // 4. Prune empty static wrapper groups bottom-up
     const pruneEmptyGroups = (node) => {
       for (let i = node.children.length - 1; i >= 0; i--) {
         const ch = node.children[i];
@@ -25236,7 +25232,7 @@
     };
     pruneEmptyGroups(group);
 
-    // 5. Dispose replaced non-shared geometries no longer referenced anywhere in track.group
+    // 5. Dispose replaced non-shared geometries no longer referenced in track.group
     if (candidateDisposedGeos.size > 0) {
       const stillInUse = new Set();
       group.traverse(obj => {
@@ -25249,7 +25245,7 @@
       });
     }
 
-    // 6. Freeze transforms on all remaining static track objects (skips per-frame matrix math)
+    // 6. Freeze transforms on all remaining static track objects
     group.updateMatrixWorld(true);
     group.traverse(obj => {
       if (keepDynamicSet.has(obj)) return;
@@ -25264,7 +25260,6 @@
     }
   }
 
-  // Wrap TrackBuilder.build (runs after Sections 6, 18, 21 & 24)
   if (typeof TrackBuilder.build === 'function' && !TrackBuilder.build.__apexBatch36Wrapped) {
     const origBuild = TrackBuilder.build;
     const wrappedBuild = function () {
@@ -25276,18 +25271,2021 @@
     TrackBuilder.build = wrappedBuild;
   }
 
-  // Release InstancedMesh GPU instanceMatrix buffers cleanly on every scene teardown
+  // Only dispose InstancedMesh objects actually being torn down (never cached tracks)
   if (typeof App.clearScene === 'function' && !App.clearScene.__apexBatch36Wrapped) {
-    const origClear = App.clearScene;
-    const wrappedClear = function () {
-      disposeTrackedInstances();
-      return origClear.apply(this, arguments);
+    const origClearScene = App.clearScene;
+    const wrappedClearScene = function () {
+      if (typeof scene !== 'undefined' && scene) {
+        disposeSceneInstances(scene);
+      }
+      return origClearScene.apply(this, arguments);
     };
-    wrappedClear.__apexBatch36Wrapped = true;
-    App.clearScene = wrappedClear;
+    wrappedClearScene.__apexBatch36Wrapped = true;
+    App.clearScene = wrappedClearScene;
   }
 
   console.info('[ApexBatch36] Trackside InstancedMesh batching & static matrix freezing installed.');
+})();
+
+/* =========================================================================
+37. VEKTOR-00 PROTOTYPE BUGFIX & INSTANT-RESTART CIRCUIT CACHE (FIXED)
+    - Fixes Vektor-00 Prototype `prof.deckY` NaN dorsal shark fin & glow strip
+    - Caches the most recently built 3D circuit for instant Restart & Replay
+    - Coordinates cleanly with Section 36 so cached InstancedMesh buffers
+      are never disposed while cached and are fully freed on eviction
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof THREE === 'undefined') return;
+  if (
+    typeof App === 'undefined' ||
+    typeof TrackBuilder === 'undefined' ||
+    typeof VehicleFactory === 'undefined'
+  ) {
+    console.warn('[ApexFix37] Paste inside the main <script> before the final boot() block.');
+    return;
+  }
+  if (window.__apexFix37Installed) return;
+  window.__apexFix37Installed = true;
+
+  // 1. Fix Vektor-00 Prototype dorsal shark fin (`prof.deckY` -> `prof.cfg.deckY`)
+  if (
+    typeof VehicleFactory.buildBodySilhouette === 'function' &&
+    !VehicleFactory.buildBodySilhouette.__apexFix37Wrapped
+  ) {
+    const origSilhouette = VehicleFactory.buildBodySilhouette;
+    const wrappedSilhouette = function () {
+      const prof = origSilhouette.apply(this, arguments);
+      if (prof && prof.cfg && prof.deckY === undefined) {
+        prof.deckY = prof.cfg.deckY;
+      }
+      return prof;
+    };
+    wrappedSilhouette.__apexFix37Wrapped = true;
+    VehicleFactory.buildBodySilhouette = wrappedSilhouette;
+  }
+
+  // 2. Single-slot circuit cache for instant restarts & replays
+  let cachedEntry = null; // { key: string, track: object }
+
+  function getTrackCacheKey(circuitId, quality, isRain) {
+    const cid = String(circuitId || 'coastline');
+    const rainFlag = isRain ? 1 : 0;
+    const q = quality || (typeof SAVE !== 'undefined' && SAVE.settings && SAVE.settings.graphics) || 'medium';
+    const lepmFlag = document.body.classList.contains('apex-lepm-active') ? 1 : 0;
+    return `${cid}|${rainFlag}|${q}|${lepmFlag}`;
+  }
+
+  function disposeCachedEntry(entry) {
+    if (!entry || !entry.track || !entry.track.group) return;
+    const grp = entry.track.group;
+    if (grp.userData) delete grp.userData.__apexKeepCached;
+    if (grp.parent) grp.parent.remove(grp);
+
+    grp.traverse(obj => {
+      if (obj.isInstancedMesh && typeof obj.dispose === 'function') {
+        obj.dispose();
+      }
+    });
+
+    if (typeof disposeObject3D === 'function') {
+      disposeObject3D(grp);
+    }
+  }
+
+  function flushTrackCache() {
+    if (!cachedEntry) return;
+    const old = cachedEntry;
+    cachedEntry = null;
+    if (App.mode === 'race' && App.track === old.track) {
+      if (old.track.group?.userData) delete old.track.group.userData.__apexKeepCached;
+      return;
+    }
+    disposeCachedEntry(old);
+  }
+
+  function prepareCachedTrackForReuse(track) {
+    if (!track) return;
+
+    if (Array.isArray(track.startLights)) {
+      for (let i = 0; i < track.startLights.length; i++) {
+        const lm = track.startLights[i];
+        if (!lm) continue;
+        if (lm.emissive) lm.emissive.setHex(0x000000);
+        lm.emissiveIntensity = 0;
+      }
+    }
+
+    if (track.group) {
+      track.group.visible = true;
+      const children = track.group.children;
+      for (let i = 0; i < children.length; i++) {
+        if (children[i]) children[i].visible = true;
+      }
+    }
+  }
+
+  // Detach cached track.group before clearScene() runs disposeObject3D()
+  if (typeof App.clearScene === 'function' && !App.clearScene.__apexFix37Wrapped) {
+    const origClearScene = App.clearScene;
+    const wrappedClearScene = function () {
+      if (
+        cachedEntry &&
+        cachedEntry.track &&
+        cachedEntry.track.group &&
+        cachedEntry.track.group.parent === scene
+      ) {
+        scene.remove(cachedEntry.track.group);
+      }
+      return origClearScene.apply(this, arguments);
+    };
+    wrappedClearScene.__apexFix37Wrapped = true;
+    App.clearScene = wrappedClearScene;
+  }
+
+  // Serve cached circuit on hit; evict old entry cleanly on miss
+  if (typeof TrackBuilder.build === 'function' && !TrackBuilder.build.__apexFix37Wrapped) {
+    const origTrackBuild = TrackBuilder.build;
+    const wrappedTrackBuild = function (circuitId, quality, isRain) {
+      const key = getTrackCacheKey(circuitId, quality, isRain);
+
+      if (cachedEntry && cachedEntry.key === key && cachedEntry.track) {
+        prepareCachedTrackForReuse(cachedEntry.track);
+        console.info(`[ApexFix37] Instant cache hit for ${cachedEntry.track.cfg?.name || circuitId}.`);
+        return cachedEntry.track;
+      }
+
+      if (cachedEntry) {
+        disposeCachedEntry(cachedEntry);
+        cachedEntry = null;
+      }
+
+      const track = origTrackBuild.apply(this, arguments);
+      if (track && track.group) {
+        track.group.userData = Object.assign(track.group.userData || {}, { __apexKeepCached: true });
+        cachedEntry = { key, track };
+      }
+      return track;
+    };
+    wrappedTrackBuild.__apexFix37Wrapped = true;
+    TrackBuilder.build = wrappedTrackBuild;
+  }
+
+  // Free cached track VRAM if Graphics Quality or Low-End Mode changes in Settings
+  document.addEventListener('change', e => {
+    if (!e.target) return;
+    if (e.target.id === 'set-graphics' || e.target.id === 'apex-lepm-toggle') {
+      if (App.mode !== 'race') {
+        flushTrackCache();
+      }
+    }
+  });
+
+  if (App.mode === 'garage' && App.garageCarMesh && App.garageSelectedCar === 'vektor00') {
+    App.loadGarageVehicle('vektor00');
+  }
+
+  console.info('[ApexFix37] Vektor-00 dorsal fin fix & instant-restart circuit cache installed.');
+})();
+    /* =========================================================================
+38. NAMED AI RIVALS, ARCHETYPE TAGS & LIVE HUD GAP READOUT (FIXED)
+    - Replaces "AI 1 / AI 2 / AI 3" with named rivals matched to Section 19
+      archetypes (aggressive, balanced, technical, highspeed) & driver #s
+    - Adds 3 independent Settings toggles that work alone, paired, or all on:
+        1) Show AI Driver Numbers   (#07, #24, etc.)
+        2) Show AI Archetypes       (AGG / BAL / TECH / SPD)
+        3) Show HUD Gap Readout     (-0.6s ahead / +0.4s behind)
+    - Dynamic HUD anchor (zero overlap with wrapped HUD or FPS pill),
+      exact finish-line gaps, Clean HUD (H), LEPM & Save Import/Reset safe
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (typeof App === 'undefined' || typeof SAVE === 'undefined') {
+    console.warn('[ApexRivals38] Paste inside the main <script> before the final boot() block.');
+    return;
+  }
+  if (window.__apexRivals38Installed) return;
+  window.__apexRivals38Installed = true;
+
+  // -------------------------------------------------------------------------
+  // 1. ARCHETYPE-MATCHED NAMED RIVAL ROSTERS
+  // -------------------------------------------------------------------------
+  const ARCHETYPE_META = {
+    aggressive: { tag: 'AGG',  full: 'Aggressive', cls: 'r38-arch-agg'  },
+    balanced:   { tag: 'BAL',  full: 'Balanced',   cls: 'r38-arch-bal'  },
+    technical:  { tag: 'TECH', full: 'Technical',  cls: 'r38-arch-tech' },
+    highspeed:  { tag: 'SPD',  full: 'High-Speed', cls: 'r38-arch-spd'  }
+  };
+
+  const RIVAL_ROSTERS = {
+    aggressive: [
+      { num: 7,  name: 'K. Vance',     short: 'VANCE'     },
+      { num: 19, name: 'D. Cruz',      short: 'CRUZ'      },
+      { num: 66, name: 'M. Kovacs',    short: 'KOVACS'    },
+      { num: 91, name: 'T. Graves',    short: 'GRAVES'    }
+    ],
+    balanced: [
+      { num: 12, name: 'L. Mercer',    short: 'MERCER'    },
+      { num: 27, name: 'S. Bennett',   short: 'BENNETT'   },
+      { num: 44, name: 'N. Lindholm',  short: 'LINDHOLM'  },
+      { num: 52, name: 'C. Alvarez',   short: 'ALVAREZ'   }
+    ],
+    technical: [
+      { num: 24, name: 'R. Sato',      short: 'SATO'      },
+      { num: 14, name: 'H. Takahashi', short: 'TAKAHASHI' },
+      { num: 33, name: 'E. Moreau',    short: 'MOREAU'    },
+      { num: 48, name: 'F. Weber',     short: 'WEBER'     }
+    ],
+    highspeed: [
+      { num: 88, name: 'E. Moretti',   short: 'MORETTI'   },
+      { num: 99, name: 'V. Rossi',     short: 'ROSSI'     },
+      { num: 11, name: 'A. Solberg',   short: 'SOLBERG'   },
+      { num: 77, name: 'J. Sterling',  short: 'STERLING'  }
+    ]
+  };
+
+  function formatDriverNum(n) {
+    const val = Math.max(0, Math.floor(Number(n) || 0));
+    return '#' + String(val).padStart(2, '0');
+  }
+
+  function ensureRivalSettings() {
+    if (!SAVE.settings || typeof SAVE.settings !== 'object') {
+      SAVE.settings = {};
+    }
+    if (typeof SAVE.settings.showAiNumbers !== 'boolean') {
+      SAVE.settings.showAiNumbers = true;
+    }
+    if (typeof SAVE.settings.showAiArchetypes !== 'boolean') {
+      SAVE.settings.showAiArchetypes = true;
+    }
+    if (typeof SAVE.settings.showHudGap !== 'boolean') {
+      SAVE.settings.showHudGap = true;
+    }
+    return SAVE.settings;
+  }
+
+  function anyHudRivalFeatureEnabled() {
+    const s = ensureRivalSettings();
+    return s.showAiNumbers || s.showAiArchetypes || s.showHudGap;
+  }
+
+  // -------------------------------------------------------------------------
+  // 2. STYLES (LEPM, CLEAN HUD & COMPACT LANDSCAPE SAFE)
+  // -------------------------------------------------------------------------
+  if (!document.getElementById('apex-rivals38-style')) {
+    const style = document.createElement('style');
+    style.id = 'apex-rivals38-style';
+    style.textContent = `
+      #hud-rivals-box {
+        position: fixed;
+        top: calc(max(8px, var(--safe-top, 0px)) + 64px);
+        left: max(10px, var(--safe-left, 0px));
+        z-index: 15;
+        display: none;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 154px;
+        max-width: 248px;
+        padding: 6px 8px;
+        border-radius: 11px;
+        background: rgba(9, 11, 16, 0.74);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        pointer-events: none;
+        transition: opacity 0.18s ease;
+      }
+      #screen-hud.clean-hud #hud-rivals-box {
+        opacity: 0;
+        pointer-events: none;
+      }
+      body.apex-lepm-active #hud-rivals-box {
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        background: rgba(9, 11, 16, 0.88);
+      }
+
+      .r38-row {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 5px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 800;
+        line-height: 1.25;
+        color: var(--text);
+        white-space: nowrap;
+      }
+      .r38-row.r38-player {
+        background: rgba(0, 229, 255, 0.18);
+        border: 1px solid rgba(0, 229, 255, 0.42);
+        color: #ffffff;
+      }
+
+      .r38-pos {
+        width: 16px;
+        text-align: center;
+        font-size: 10px;
+        font-weight: 900;
+        color: var(--amber);
+        flex-shrink: 0;
+      }
+      .r38-row.r38-player .r38-pos {
+        color: var(--cyan);
+      }
+
+      .r38-num {
+        display: none;
+        padding: 1px 4px;
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.11);
+        color: #cbd5e1;
+        font-size: 9px;
+        font-weight: 800;
+        flex-shrink: 0;
+      }
+      #hud-rivals-box.show-num .r38-row:not(.r38-player) .r38-num {
+        display: inline-block;
+      }
+
+      .r38-name {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        letter-spacing: 0.02em;
+      }
+
+      .r38-arch {
+        display: none;
+        padding: 1px 4px;
+        border-radius: 4px;
+        font-size: 8px;
+        font-weight: 900;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        flex-shrink: 0;
+      }
+      #hud-rivals-box.show-arch .r38-row:not(.r38-player) .r38-arch {
+        display: inline-block;
+      }
+      .r38-arch-agg  { background: rgba(230, 57, 70, 0.28);  color: #fda4af; }
+      .r38-arch-bal  { background: rgba(34, 197, 94, 0.24);  color: #86efac; }
+      .r38-arch-tech { background: rgba(0, 229, 255, 0.22);  color: #67e8f9; }
+      .r38-arch-spd  { background: rgba(255, 183, 3, 0.24);  color: #fde047; }
+
+      .r38-gap {
+        display: none;
+        min-width: 44px;
+        text-align: right;
+        font-size: 10px;
+        font-weight: 800;
+        color: var(--text-dim);
+        flex-shrink: 0;
+      }
+      #hud-rivals-box.show-gap .r38-gap {
+        display: inline-block;
+      }
+      .r38-gap.ahead  { color: #fda4af; }
+      .r38-gap.behind { color: #86efac; }
+      .r38-gap.even   { color: var(--cyan); }
+
+      /* Results screen finishing order */
+      .r38-res-board {
+        margin-top: 6px;
+        padding-top: 6px;
+        border-top: 1px solid rgba(255, 255, 255, 0.09);
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .r38-res-title {
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        color: var(--cyan);
+        margin-bottom: 2px;
+      }
+      .r38-res-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 6px;
+        border-radius: 6px;
+        font-size: 11px;
+        background: rgba(255, 255, 255, 0.04);
+      }
+      .r38-res-row.is-you {
+        background: rgba(0, 229, 255, 0.14);
+        border: 1px solid rgba(0, 229, 255, 0.35);
+      }
+      .r38-res-row .r38-num,
+      .r38-res-row .r38-arch,
+      .r38-res-row .r38-gap {
+        display: inline-block;
+      }
+
+      @media (max-width: 680px), (max-height: 450px) {
+        #hud-rivals-box {
+          padding: 4px 6px;
+          gap: 2px;
+          min-width: 126px;
+          max-width: 210px;
+        }
+        .r38-row {
+          font-size: 10px;
+          padding: 1px 4px;
+          gap: 4px;
+        }
+        .r38-gap {
+          min-width: 38px;
+          font-size: 9px;
+        }
+      }
+    `;
+    document.head?.appendChild(style);
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. RIVAL ASSIGNMENT, DYNAMIC ANCHORING & LIVE GAP ENGINE
+  // -------------------------------------------------------------------------
+  let hudBox = null;
+  let hudRowPool = [];
+  let hudUpdateAccum = 0;
+  let sortedScratch = [];
+  let initializingRace = false;
+
+  function ensureHudBox() {
+    if (hudBox && hudBox.isConnected) return hudBox;
+    const screenHud = document.getElementById('screen-hud');
+    if (!screenHud) return null;
+
+    hudBox = document.getElementById('hud-rivals-box');
+    if (!hudBox) {
+      hudBox = document.createElement('div');
+      hudBox.id = 'hud-rivals-box';
+      hudBox.setAttribute('aria-label', 'Live rival standings and time gaps');
+      screenHud.appendChild(hudBox);
+    }
+    return hudBox;
+  }
+
+  // Dynamically sits below both `.hud-top` left cluster (even when wrapped) & `#qol22-fps-pill`
+  function syncHudBoxPosition() {
+    if (!hudBox) return;
+    let lowestBottom = 0;
+
+    const topCluster = document.querySelector('#screen-hud .hud-top > div:first-child');
+    if (topCluster) {
+      const r = topCluster.getBoundingClientRect();
+      if (r.height > 0 && r.bottom > lowestBottom) lowestBottom = r.bottom;
+    }
+
+    const fpsPill = document.getElementById('qol22-fps-pill');
+    if (fpsPill && fpsPill.style.display && fpsPill.style.display !== 'none') {
+      const r = fpsPill.getBoundingClientRect();
+      if (r.height > 0 && r.bottom > lowestBottom) lowestBottom = r.bottom;
+    }
+
+    if (lowestBottom > 0) {
+      hudBox.style.top = `${Math.ceil(lowestBottom + 6)}px`;
+    } else {
+      hudBox.style.top = '';
+    }
+  }
+
+  function syncHudBoxState() {
+    const box = ensureHudBox();
+    if (!box) return;
+    const s = ensureRivalSettings();
+
+    box.classList.toggle('show-num', s.showAiNumbers);
+    box.classList.toggle('show-arch', s.showAiArchetypes);
+    box.classList.toggle('show-gap', s.showHudGap);
+
+    const shouldShow =
+      !initializingRace &&
+      App.mode === 'race' &&
+      !App.raceFinished &&
+      Array.isArray(App.racers) &&
+      App.racers.length > 1 &&
+      anyHudRivalFeatureEnabled();
+
+    box.style.display = shouldShow ? 'flex' : 'none';
+    if (shouldShow) {
+      syncHudBoxPosition();
+    }
+  }
+
+  function assignNamedRivals(racers) {
+    if (!Array.isArray(racers) || racers.length <= 1) return;
+
+    const usedNums = new Set();
+    const usedNames = new Set();
+    const seedBase = Math.floor(Math.random() * 100);
+
+    for (let i = 0; i < racers.length; i++) {
+      const r = racers[i];
+      if (!r) continue;
+      r._r38GapSec = null;
+
+      if (r.isPlayer) {
+        r.name = 'YOU';
+        r.rivalShort = 'YOU';
+        r.rivalNum = null;
+        r.rivalNumStr = '';
+        r.rivalArchKey = null;
+        continue;
+      }
+
+      const rawKey = (r._ai && r._ai.archetype) || r.personality || 'balanced';
+      const archKey = Object.prototype.hasOwnProperty.call(RIVAL_ROSTERS, rawKey) ? rawKey : 'balanced';
+      const pool = RIVAL_ROSTERS[archKey];
+
+      let chosen = null;
+      for (let tries = 0; tries < pool.length; tries++) {
+        const cand = pool[(seedBase + i + tries) % pool.length];
+        if (!usedNums.has(cand.num) && !usedNames.has(cand.name)) {
+          chosen = cand;
+          break;
+        }
+      }
+      if (!chosen) chosen = pool[i % pool.length];
+
+      usedNums.add(chosen.num);
+      usedNames.add(chosen.name);
+
+      r.name = chosen.name;
+      r.rivalShort = chosen.short;
+      r.rivalNum = chosen.num;
+      r.rivalNumStr = formatDriverNum(chosen.num);
+      r.rivalArchKey = archKey;
+    }
+  }
+
+  function buildHudRowPool(count) {
+    const box = ensureHudBox();
+    if (!box) return;
+    box.innerHTML = '';
+    hudRowPool = [];
+
+    for (let i = 0; i < count; i++) {
+      const row = document.createElement('div');
+      row.className = 'r38-row';
+
+      const posEl = document.createElement('span');
+      posEl.className = 'r38-pos mono';
+
+      const numEl = document.createElement('span');
+      numEl.className = 'r38-num mono';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'r38-name';
+
+      const archEl = document.createElement('span');
+      archEl.className = 'r38-arch mono';
+
+      const gapEl = document.createElement('span');
+      gapEl.className = 'r38-gap mono';
+
+      row.append(posEl, numEl, nameEl, archEl, gapEl);
+      box.appendChild(row);
+
+      hudRowPool.push({
+        row, posEl, numEl, nameEl, archEl, gapEl,
+        cPlayer: null, cPos: '', cNum: '', cName: '', cArchTag: '', cArchCls: '', cGap: '', cGapCls: ''
+      });
+    }
+  }
+
+  function computeGapDisplay(rival, player, track, dt, inCountdown, isFinal = false) {
+    if (rival.isPlayer) {
+      return { text: '—', cls: '' };
+    }
+    if (inCountdown || !track) {
+      return { text: '--.-s', cls: '' };
+    }
+
+    const trackLen = (Number.isFinite(track.length) && track.length > 10) ? track.length : 800;
+    const parLap = (track.cfg && Number.isFinite(track.cfg.parLap) && track.cfg.parLap > 10) ? track.cfg.parLap : 38;
+    const basePace = trackLen / parLap;
+
+    // Negative deltaLaps => rival is AHEAD of player (-0.6s)
+    // Positive deltaLaps => rival is BEHIND player (+0.4s)
+    const deltaLaps = player.progress - rival.progress;
+
+    if (Math.abs(deltaLaps) >= 1.0) {
+      const laps = Math.floor(Math.abs(deltaLaps));
+      const ahead = deltaLaps < 0;
+      return {
+        text: `${ahead ? '-' : '+'}${laps}L`,
+        cls: ahead ? 'ahead' : 'behind'
+      };
+    }
+
+    const avgCarSpd = (Math.max(0, player.vFwd) + Math.max(0, rival.vFwd)) * 0.5;
+    const refSpeed = Math.max(18, Math.min(95, basePace * 0.38 + avgCarSpd * 0.62));
+    const rawGap = (deltaLaps * trackLen) / refSpeed;
+
+    let gapVal = rawGap;
+    if (!isFinal) {
+      if (rival._r38GapSec === null || !Number.isFinite(rival._r38GapSec)) {
+        rival._r38GapSec = rawGap;
+      } else {
+        const alpha = 1 - Math.exp(-5.5 * Math.min(0.25, Math.max(0.016, dt)));
+        rival._r38GapSec += (rawGap - rival._r38GapSec) * alpha;
+      }
+      gapVal = rival._r38GapSec;
+    }
+
+    const clamped = Math.max(-59.9, Math.min(59.9, gapVal));
+    let rounded = Math.round(clamped * 10) / 10;
+
+    // On final Results, preserve non-zero sign on photo-finishes instead of showing 0.0s
+    if (isFinal && Math.abs(rounded) < 0.05 && Math.abs(deltaLaps) > 1e-5) {
+      rounded = deltaLaps < 0 ? -0.1 : 0.1;
+    }
+
+    if (Math.abs(rounded) < 0.05) {
+      return { text: '0.0s', cls: 'even' };
+    }
+    if (rounded < 0) {
+      return { text: `-${Math.abs(rounded).toFixed(1)}s`, cls: 'ahead' };
+    }
+    return { text: `+${rounded.toFixed(1)}s`, cls: 'behind' };
+  }
+
+  function getSortedRacers() {
+    const racers = App.racers;
+    if (!Array.isArray(racers)) return [];
+    sortedScratch.length = racers.length;
+    for (let i = 0; i < racers.length; i++) {
+      sortedScratch[i] = racers[i];
+    }
+    sortedScratch.sort((a, b) => (b.progress - a.progress));
+    return sortedScratch;
+  }
+
+  function updateRivalHud(dt, force) {
+    if (
+      initializingRace ||
+      App.mode !== 'race' ||
+      App.raceFinished ||
+      !App.player ||
+      !Array.isArray(App.racers) ||
+      App.racers.length <= 1
+    ) {
+      return;
+    }
+
+    hudUpdateAccum += Math.min(0.1, Math.max(0, dt || 0.016));
+    if (!force && hudUpdateAccum < 0.09) return;
+    const stepDt = Math.max(0.016, hudUpdateAccum);
+    hudUpdateAccum = 0;
+
+    const s = ensureRivalSettings();
+    syncHudBoxState();
+    if (!anyHudRivalFeatureEnabled()) return;
+
+    if (hudRowPool.length !== App.racers.length) {
+      buildHudRowPool(App.racers.length);
+    }
+
+    const ordered = getSortedRacers();
+    const inCountdown = App.countdown > 0;
+    const player = App.player;
+    const track = App.track;
+
+    for (let i = 0; i < ordered.length && i < hudRowPool.length; i++) {
+      const r = ordered[i];
+      const slot = hudRowPool[i];
+      const isP = !!r.isPlayer;
+
+      if (slot.cPlayer !== isP) {
+        slot.cPlayer = isP;
+        slot.row.classList.toggle('r38-player', isP);
+      }
+
+      const posTxt = String(i + 1);
+      if (slot.cPos !== posTxt) {
+        slot.cPos = posTxt;
+        slot.posEl.textContent = posTxt;
+      }
+
+      const numTxt = isP ? '' : (r.rivalNumStr || '');
+      if (slot.cNum !== numTxt) {
+        slot.cNum = numTxt;
+        slot.numEl.textContent = numTxt;
+      }
+
+      const nameTxt = isP ? 'YOU' : (r.name || 'Rival');
+      if (slot.cName !== nameTxt) {
+        slot.cName = nameTxt;
+        slot.nameEl.textContent = nameTxt;
+      }
+
+      const meta = (!isP && ARCHETYPE_META[r.rivalArchKey]) || null;
+      const archTag = meta ? meta.tag : '';
+      const archCls = meta ? meta.cls : '';
+      if (slot.cArchTag !== archTag) {
+        slot.cArchTag = archTag;
+        slot.archEl.textContent = archTag;
+        slot.archEl.title = meta ? meta.full : '';
+      }
+      if (slot.cArchCls !== archCls) {
+        slot.cArchCls = archCls;
+        slot.archEl.className = archCls ? `r38-arch mono ${archCls}` : 'r38-arch mono';
+      }
+
+      if (s.showHudGap) {
+        const g = computeGapDisplay(r, player, track, stepDt, inCountdown, false);
+        if (slot.cGap !== g.text) {
+          slot.cGap = g.text;
+          slot.gapEl.textContent = g.text;
+        }
+        if (slot.cGapCls !== g.cls) {
+          slot.cGapCls = g.cls;
+          slot.gapEl.className = g.cls ? `r38-gap mono ${g.cls}` : 'r38-gap mono';
+        }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. RESULTS STANDINGS BOARD (RESPECTS ALL 3 SETTINGS TOGGLES)
+  // -------------------------------------------------------------------------
+  function appendResultsStandings() {
+    if (!App.player || !Array.isArray(App.racers) || App.racers.length <= 1) return;
+    const statsEl = document.getElementById('res-stats');
+    if (!statsEl) return;
+
+    const oldBoard = statsEl.querySelector('.r38-res-board');
+    if (oldBoard) oldBoard.remove();
+
+    const s = ensureRivalSettings();
+    const ordered = getSortedRacers();
+
+    const board = document.createElement('div');
+    board.className = 'r38-res-board';
+
+    const title = document.createElement('div');
+    title.className = 'r38-res-title';
+    title.textContent = 'FINISHING ORDER';
+    board.appendChild(title);
+
+    for (let i = 0; i < ordered.length; i++) {
+      const r = ordered[i];
+      const isP = !!r.isPlayer;
+
+      const row = document.createElement('div');
+      row.className = `r38-res-row${isP ? ' is-you' : ''}`;
+
+      const posEl = document.createElement('span');
+      posEl.className = 'r38-pos mono';
+      posEl.textContent = `P${i + 1}`;
+      row.appendChild(posEl);
+
+      if (!isP && s.showAiNumbers && r.rivalNumStr) {
+        const numEl = document.createElement('span');
+        numEl.className = 'r38-num mono';
+        numEl.textContent = r.rivalNumStr;
+        row.appendChild(numEl);
+      }
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'r38-name';
+      nameEl.textContent = isP ? 'YOU' : (r.name || 'Rival');
+      row.appendChild(nameEl);
+
+      if (!isP && s.showAiArchetypes && ARCHETYPE_META[r.rivalArchKey]) {
+        const meta = ARCHETYPE_META[r.rivalArchKey];
+        const archEl = document.createElement('span');
+        archEl.className = `r38-arch mono ${meta.cls}`;
+        archEl.textContent = meta.tag;
+        archEl.title = meta.full;
+        row.appendChild(archEl);
+      }
+
+      if (s.showHudGap) {
+        const g = computeGapDisplay(r, App.player, App.track, 0.25, false, true);
+        const gapEl = document.createElement('span');
+        gapEl.className = g.cls ? `r38-gap mono ${g.cls}` : 'r38-gap mono';
+        gapEl.textContent = g.text;
+        row.appendChild(gapEl);
+      }
+
+      board.appendChild(row);
+    }
+
+    statsEl.appendChild(board);
+  }
+
+  // -------------------------------------------------------------------------
+  // 5. SETTINGS MENU: 3 INDEPENDENT CHECKBOX TOGGLES
+  // -------------------------------------------------------------------------
+  const SETTING_DEFS = [
+    { id: 'set-rival-numbers',    key: 'showAiNumbers',    label: 'Show AI Driver Numbers' },
+    { id: 'set-rival-archetypes', key: 'showAiArchetypes', label: 'Show AI Archetypes'     },
+    { id: 'set-rival-gap',        key: 'showHudGap',       label: 'Show HUD Gap Readout'   }
+  ];
+
+  function syncRivalSettingsCheckboxes() {
+    const s = ensureRivalSettings();
+    for (let i = 0; i < SETTING_DEFS.length; i++) {
+      const el = document.getElementById(SETTING_DEFS[i].id);
+      if (el) el.checked = !!s[SETTING_DEFS[i].key];
+    }
+    syncHudBoxState();
+  }
+
+  function injectSettingsToggles() {
+    if (document.getElementById(SETTING_DEFS[0].id)) {
+      syncRivalSettingsCheckboxes();
+      return;
+    }
+
+    const camSelect = document.getElementById('set-camera');
+    const anchorRow = camSelect ? camSelect.closest('.setting-row') : null;
+    const panel = anchorRow ? anchorRow.parentElement : document.querySelector('#screen-settings .panel');
+    if (!panel) return;
+
+    const s = ensureRivalSettings();
+    let insertAfter = anchorRow;
+
+    for (let i = 0; i < SETTING_DEFS.length; i++) {
+      const def = SETTING_DEFS[i];
+      const row = document.createElement('div');
+      row.className = 'setting-row';
+
+      const lbl = document.createElement('label');
+      lbl.setAttribute('for', def.id);
+      lbl.textContent = def.label;
+
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.id = def.id;
+      chk.checked = !!s[def.key];
+
+      chk.addEventListener('change', e => {
+        if (typeof AudioEngine !== 'undefined' && typeof AudioEngine.playClick === 'function') {
+          AudioEngine.playClick();
+        }
+        const cur = ensureRivalSettings();
+        cur[def.key] = !!e.target.checked;
+        if (typeof persistSave === 'function') persistSave();
+        syncHudBoxState();
+        if (App.mode === 'race' && !App.raceFinished) {
+          updateRivalHud(0.016, true);
+        }
+      });
+
+      row.append(lbl, chk);
+
+      if (insertAfter && insertAfter.parentElement === panel) {
+        insertAfter.insertAdjacentElement('afterend', row);
+        insertAfter = row;
+      } else {
+        panel.appendChild(row);
+      }
+    }
+  }
+
+  document.addEventListener('change', e => {
+    if (e.target && e.target.id === 'qol22-set-fps') {
+      setTimeout(syncHudBoxPosition, 0);
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    if (hudBox && hudBox.style.display !== 'none') {
+      syncHudBoxPosition();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // 6. LIFECYCLE HOOKS (START RACE, HUD LOOP, OVERTAKE BANNER, FINISH, UI)
+  // -------------------------------------------------------------------------
+  function afterMaybePromise(res, fn) {
+    if (res && typeof res.then === 'function') {
+      return res.then(
+        v => { fn(); return v; },
+        err => { initializingRace = false; throw err; }
+      );
+    }
+    fn();
+    return res;
+  }
+
+  if (typeof App.startRace === 'function' && !App.startRace.__apexRivals38Wrapped) {
+    const origStartRace = App.startRace;
+    const wrappedStartRace = function () {
+      initializingRace = true;
+      if (hudBox) hudBox.style.display = 'none';
+
+      let res;
+      try {
+        res = origStartRace.apply(this, arguments);
+      } catch (err) {
+        initializingRace = false;
+        throw err;
+      }
+
+      return afterMaybePromise(res, () => {
+        initializingRace = false;
+        hudUpdateAccum = 0;
+        if (Array.isArray(this.racers) && this.racers.length > 1) {
+          assignNamedRivals(this.racers);
+          buildHudRowPool(this.racers.length);
+          syncHudBoxState();
+          updateRivalHud(0.016, true);
+        } else {
+          syncHudBoxState();
+        }
+      });
+    };
+    wrappedStartRace.__apexRivals38Wrapped = true;
+    App.startRace = wrappedStartRace;
+  }
+
+  if (typeof App.updateCameraAndHUD === 'function' && !App.updateCameraAndHUD.__apexRivals38Wrapped) {
+    const origUpdateCam = App.updateCameraAndHUD;
+    const wrappedUpdateCam = function (alpha, frameDt) {
+      const res = origUpdateCam.apply(this, arguments);
+      if (this.mode === 'race' && !this.paused && !this.raceFinished) {
+        updateRivalHud(frameDt, false);
+      }
+      return res;
+    };
+    wrappedUpdateCam.__apexRivals38Wrapped = true;
+    App.updateCameraAndHUD = wrappedUpdateCam;
+  }
+
+  // Enrich Overtake banner with the named rival you just passed
+  if (typeof App.showBanner === 'function' && !App.showBanner.__apexRivals38Wrapped) {
+    const origShowBanner = App.showBanner;
+    const wrappedShowBanner = function (text, color) {
+      let outText = text;
+      if (typeof text === 'string' && this.mode === 'race' && Array.isArray(this.racers) && this.racers.length > 1) {
+        const m = /^OVERTAKE! P(\d+) \(\+N2O\)$/.exec(text);
+        if (m) {
+          const newPos = Number(m[1]);
+          const ordered = getSortedRacers();
+          const passed = ordered[newPos];
+          if (passed && !passed.isPlayer && passed.rivalShort) {
+            const s = ensureRivalSettings();
+            const label = (s.showAiNumbers && passed.rivalNumStr)
+              ? `${passed.rivalNumStr} ${passed.rivalShort}`
+              : passed.rivalShort;
+            outText = `OVERTAKE! ${label} • P${newPos} (+N2O)`;
+          }
+        }
+      }
+      return origShowBanner.call(this, outText, color);
+    };
+    wrappedShowBanner.__apexRivals38Wrapped = true;
+    App.showBanner = wrappedShowBanner;
+  }
+
+  if (typeof App.finishRace === 'function' && !App.finishRace.__apexRivals38Wrapped) {
+    const origFinishRace = App.finishRace;
+    const wrappedFinishRace = function () {
+      const res = origFinishRace.apply(this, arguments);
+      syncHudBoxState();
+      appendResultsStandings();
+      return res;
+    };
+    wrappedFinishRace.__apexRivals38Wrapped = true;
+    App.finishRace = wrappedFinishRace;
+  }
+
+  if (typeof App.showScreen === 'function' && !App.showScreen.__apexRivals38Wrapped) {
+    const origShowScreen = App.showScreen;
+    const wrappedShowScreen = function (id) {
+      const res = origShowScreen.apply(this, arguments);
+      if (id !== 'screen-hud' && hudBox) {
+        hudBox.style.display = 'none';
+      } else if (id === 'screen-hud') {
+        syncHudBoxState();
+      }
+      return res;
+    };
+    wrappedShowScreen.__apexRivals38Wrapped = true;
+    App.showScreen = wrappedShowScreen;
+  }
+
+  if (typeof App.syncSettingsUI === 'function' && !App.syncSettingsUI.__apexRivals38Wrapped) {
+    const origSyncSettings = App.syncSettingsUI;
+    const wrappedSyncSettings = function () {
+      const res = origSyncSettings.apply(this, arguments);
+      injectSettingsToggles();
+      syncRivalSettingsCheckboxes();
+      return res;
+    };
+    wrappedSyncSettings.__apexRivals38Wrapped = true;
+    App.syncSettingsUI = wrappedSyncSettings;
+  }
+
+  // Startup init
+  ensureRivalSettings();
+  injectSettingsToggles();
+  syncHudBoxState();
+
+  console.info('[ApexRivals38] Named AI Rivals, Archetype Tags & Live HUD Gap Readout installed.');
+})();
+    /* =========================================================================
+39. REFINED WARM ENGINE AUDIO, LAYERED DRIVING SFX, LOBBY MUSIC,
+    GLOWING HOT BRAKE ROTORS & REDLINE SHIFT FLASH
+    - Warmer, quieter GTA-style engine mix: soft-clipped exhaust warmth,
+      gentle combustion flutter, load-sensitive filter & steady-cruise ducking
+    - Layered driving audio (reuses AudioEngine.noiseBuf):
+        1) High-speed aero wind rush (>130 KM/H + nitro/slingshot surge)
+        2) Speed-synced rhythmic kerb rumble when riding track kerbs
+        3) Stereo doppler pass-by whoosh when slicing past rivals
+    - Tasteful lo-fi / midnight lounge procedural lobby music (86 BPM Fm9)
+      with smooth fade-in/out & dedicated Settings Music Volume slider
+    - Thermal brake rotor glow (cherry-red -> hot orange) & HUD redline flash
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (
+    typeof THREE === 'undefined' ||
+    typeof App === 'undefined' ||
+    typeof AudioEngine === 'undefined' ||
+    typeof SAVE === 'undefined'
+  ) {
+    console.warn('[ApexAudio39] Paste inside the main <script> before the final boot() block.');
+    return;
+  }
+  if (window.__apexAudio39Installed) return;
+  window.__apexAudio39Installed = true;
+
+  // -------------------------------------------------------------------------
+  // 1. SETTINGS & STYLES (MUSIC VOLUME + REDLINE SHIFT FLASH)
+  // -------------------------------------------------------------------------
+  function ensureAudioSettings() {
+    if (!SAVE.settings || typeof SAVE.settings !== 'object') SAVE.settings = {};
+    if (!Number.isFinite(SAVE.settings.volMusic)) {
+      SAVE.settings.volMusic = 0.45;
+    }
+    return SAVE.settings;
+  }
+
+  if (!document.getElementById('apex-audio39-style')) {
+    const style = document.createElement('style');
+    style.id = 'apex-audio39-style';
+    style.textContent = `
+      @keyframes a39RedlinePulse {
+        0%   { background: #e63946; color: #ffffff; box-shadow: 0 0 8px rgba(230, 57, 70, 0.85); transform: scale(1); }
+        100% { background: #ffb703; color: #090b10; box-shadow: 0 0 14px rgba(255, 183, 3, 0.95); transform: scale(1.1); }
+      }
+      #hud-gear.a39-redline {
+        animation: a39RedlinePulse 0.09s ease-in-out infinite alternate;
+      }
+      #hud-rpm-fill.a39-redline {
+        filter: brightness(1.28);
+      }
+    `;
+    document.head?.appendChild(style);
+  }
+
+  function injectMusicVolumeSlider() {
+    ensureAudioSettings();
+    const existing = document.getElementById('set-vol-music');
+    if (existing) {
+      existing.value = SAVE.settings.volMusic;
+      return;
+    }
+
+    const sfxInput = document.getElementById('set-vol-sfx');
+    const anchorRow = sfxInput ? sfxInput.closest('.setting-row') : null;
+    const panel = anchorRow ? anchorRow.parentElement : document.querySelector('#screen-settings .panel');
+    if (!panel) return;
+
+    const row = document.createElement('div');
+    row.className = 'setting-row';
+
+    const lbl = document.createElement('label');
+    lbl.setAttribute('for', 'set-vol-music');
+    lbl.textContent = 'Lobby Music Volume';
+
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.id = 'set-vol-music';
+    slider.min = '0';
+    slider.max = '1';
+    slider.step = '0.05';
+    slider.value = String(SAVE.settings.volMusic);
+
+    slider.addEventListener('input', e => {
+      SAVE.settings.volMusic = Number(e.target.value);
+      if (typeof persistSave === 'function') persistSave();
+      LobbyMusic.syncState();
+    });
+
+    row.append(lbl, slider);
+    if (anchorRow && anchorRow.parentElement === panel) {
+      anchorRow.insertAdjacentElement('afterend', row);
+    } else {
+      panel.appendChild(row);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 2. WARM ENGINE SHAPER + LAYERED DRIVING AUDIO CHANNELS
+  // -------------------------------------------------------------------------
+  const ExtAudio = {
+    wired: false,
+    // Engine warmth & organic modulation
+    warmLowpass: null,
+    warmShelf: null,
+    flutterLfo: null,
+    flutterDetuneGain: null,
+    intakeFilter: null,
+    intakeGain: null,
+    shiftDipTimer: 0,
+    prevSpeed: 0,
+    accelSmooth: 0,
+    prevTimestamp: 0,
+
+    // Wind & kerb rumble layers
+    windFilter: null,
+    windGain: null,
+    kerbOsc: null,
+    kerbNoiseFilter: null,
+    kerbLfo: null,
+    kerbLfoGain: null,
+    kerbGain: null,
+    kerbContact: 0,
+
+    // Pass-by whoosh tracking
+    whooshCd: 0,
+    rivalPrevAhead: new WeakMap(),
+
+    makeWarmCurve() {
+      const n = 256;
+      const curve = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const x = (i * 2) / (n - 1) - 1;
+        curve[i] = Math.tanh(x * 1.45) / Math.tanh(1.45);
+      }
+      return curve;
+    },
+
+    wire() {
+      if (this.wired || !AudioEngine.initialized || !AudioEngine.ctx || !AudioEngine.noiseBuf) return;
+      const ctx = AudioEngine.ctx;
+
+      try {
+        // A. Reroute core engineGain through warm exhaust lowpass + low-end body + soft saturation
+        if (AudioEngine.engineFilter) {
+          AudioEngine.engineFilter.Q.value = 0.85;
+        }
+        if (AudioEngine.engineGain) {
+          try { AudioEngine.engineGain.disconnect(); } catch (_) {}
+
+          this.warmShelf = ctx.createBiquadFilter();
+          this.warmShelf.type = 'lowshelf';
+          this.warmShelf.frequency.value = 145;
+          this.warmShelf.gain.value = 4.2;
+
+          this.warmLowpass = ctx.createBiquadFilter();
+          this.warmLowpass.type = 'lowpass';
+          this.warmLowpass.frequency.value = 880;
+          this.warmLowpass.Q.value = 0.65;
+
+          const shaper = ctx.createWaveShaper();
+          shaper.curve = this.makeWarmCurve();
+          shaper.oversample = '2x';
+
+          AudioEngine.engineGain.connect(this.warmShelf);
+          this.warmShelf.connect(this.warmLowpass);
+          this.warmLowpass.connect(shaper);
+          shaper.connect(ctx.destination);
+        }
+
+        // B. Subtle combustion micro-flutter (prevents flat robotic drone when holding gas)
+        if (AudioEngine.engineOsc1 && AudioEngine.engineOsc2) {
+          this.flutterLfo = ctx.createOscillator();
+          this.flutterLfo.type = 'sine';
+          this.flutterLfo.frequency.value = 19;
+
+          this.flutterDetuneGain = ctx.createGain();
+          this.flutterDetuneGain.gain.value = 9; // +/-9 cents organic exhaust texture
+          this.flutterLfo.connect(this.flutterDetuneGain);
+          this.flutterDetuneGain.connect(AudioEngine.engineOsc1.detune);
+          this.flutterDetuneGain.connect(AudioEngine.engineOsc2.detune);
+          this.flutterLfo.start();
+        }
+
+        // C. Soft mechanical intake / exhaust air breath (adds natural realism under throttle)
+        const intakeSrc = ctx.createBufferSource();
+        intakeSrc.buffer = AudioEngine.noiseBuf;
+        intakeSrc.loop = true;
+        this.intakeFilter = ctx.createBiquadFilter();
+        this.intakeFilter.type = 'bandpass';
+        this.intakeFilter.frequency.value = 260;
+        this.intakeFilter.Q.value = 1.1;
+        this.intakeGain = ctx.createGain();
+        this.intakeGain.gain.value = 0;
+        intakeSrc.connect(this.intakeFilter);
+        this.intakeFilter.connect(this.intakeGain);
+        this.intakeGain.connect(ctx.destination);
+        intakeSrc.start();
+
+        // D. High-speed aero wind rush layer
+        const windSrc = ctx.createBufferSource();
+        windSrc.buffer = AudioEngine.noiseBuf;
+        windSrc.loop = true;
+        this.windFilter = ctx.createBiquadFilter();
+        this.windFilter.type = 'bandpass';
+        this.windFilter.frequency.value = 520;
+        this.windFilter.Q.value = 0.65;
+        this.windGain = ctx.createGain();
+        this.windGain.gain.value = 0;
+        windSrc.connect(this.windFilter);
+        this.windFilter.connect(this.windGain);
+        this.windGain.connect(ctx.destination);
+        windSrc.start();
+
+        // E. Rhythmic kerb rumble layer (low thump osc + filtered tyre thud modulated by speed)
+        this.kerbOsc = ctx.createOscillator();
+        this.kerbOsc.type = 'triangle';
+        this.kerbOsc.frequency.value = 58;
+
+        const kerbNoiseSrc = ctx.createBufferSource();
+        kerbNoiseSrc.buffer = AudioEngine.noiseBuf;
+        kerbNoiseSrc.loop = true;
+        this.kerbNoiseFilter = ctx.createBiquadFilter();
+        this.kerbNoiseFilter.type = 'lowpass';
+        this.kerbNoiseFilter.frequency.value = 185;
+
+        const kerbMix = ctx.createGain();
+        kerbMix.gain.value = 0.5;
+
+        this.kerbLfo = ctx.createOscillator();
+        this.kerbLfo.type = 'sine';
+        this.kerbLfo.frequency.value = 22;
+        this.kerbLfoGain = ctx.createGain();
+        this.kerbLfoGain.gain.value = 0.45;
+        this.kerbLfo.connect(this.kerbLfoGain);
+        this.kerbLfoGain.connect(kerbMix.gain);
+
+        this.kerbGain = ctx.createGain();
+        this.kerbGain.gain.value = 0;
+
+        this.kerbOsc.connect(kerbMix);
+        kerbNoiseSrc.connect(this.kerbNoiseFilter);
+        this.kerbNoiseFilter.connect(kerbMix);
+        kerbMix.connect(this.kerbGain);
+        this.kerbGain.connect(ctx.destination);
+
+        this.kerbOsc.start();
+        this.kerbLfo.start();
+        kerbNoiseSrc.start();
+
+        this.wired = true;
+      } catch (err) {
+        console.warn('[ApexAudio39] Extended audio wiring skipped:', err);
+      }
+    },
+
+    playPassByWhoosh(intensity = 0.7, pan = 0) {
+      if (!AudioEngine.initialized || !AudioEngine.ctx || !AudioEngine.noiseBuf || SAVE.settings.mute) return;
+      const master = SAVE.settings.volMaster * SAVE.settings.volSfx;
+      if (master <= 0.01) return;
+
+      const ctx = AudioEngine.ctx;
+      const now = ctx.currentTime;
+      const dur = 0.36;
+      const peak = Math.max(0.001, master * 0.16 * Math.min(1, Math.max(0.25, intensity)));
+
+      const src = ctx.createBufferSource();
+      src.buffer = AudioEngine.noiseBuf;
+
+      const filt = ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.Q.value = 1.35;
+      filt.frequency.setValueAtTime(300, now);
+      filt.frequency.exponentialRampToValueAtTime(980, now + dur * 0.36);
+      filt.frequency.exponentialRampToValueAtTime(210, now + dur);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(peak, now + dur * 0.34);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      // Subtle doppler body tone
+      const bodyOsc = ctx.createOscillator();
+      bodyOsc.type = 'sine';
+      bodyOsc.frequency.setValueAtTime(165, now);
+      bodyOsc.frequency.exponentialRampToValueAtTime(74, now + dur);
+      const bodyG = ctx.createGain();
+      bodyG.gain.setValueAtTime(0.0001, now);
+      bodyG.gain.linearRampToValueAtTime(peak * 0.28, now + dur * 0.32);
+      bodyG.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      let outNode = ctx.destination;
+      let panner = null;
+      if (typeof ctx.createStereoPanner === 'function') {
+        panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, pan)), now);
+        panner.connect(ctx.destination);
+        outNode = panner;
+      }
+
+      src.connect(filt);
+      filt.connect(g);
+      g.connect(outNode);
+
+      bodyOsc.connect(bodyG);
+      bodyG.connect(outNode);
+
+      src.onended = () => {
+        try { src.disconnect(); filt.disconnect(); g.disconnect(); } catch (_) {}
+        if (panner) { try { panner.disconnect(); } catch (_) {} }
+      };
+      bodyOsc.onended = () => {
+        try { bodyOsc.disconnect(); bodyG.disconnect(); } catch (_) {}
+      };
+
+      src.start(now, Math.random() * 1.2, dur + 0.03);
+      bodyOsc.start(now);
+      bodyOsc.stop(now + dur + 0.02);
+    },
+
+    updateDrivingLayers(rpmNorm, throttle, driftingIntensity, nitroActive, active, gear) {
+      if (!AudioEngine.initialized || !AudioEngine.ctx) return;
+      this.wire();
+
+      const ctx = AudioEngine.ctx;
+      const now = ctx.currentTime;
+      const dt = this.prevTimestamp > 0 ? Math.min(0.1, Math.max(0.004, now - this.prevTimestamp)) : 0.016;
+      this.prevTimestamp = now;
+
+      const muted = SAVE.settings.mute || !active;
+      const master = muted ? 0 : SAVE.settings.volMaster;
+      const engVol = SAVE.settings.volEngine;
+      const sfxVol = SAVE.settings.volSfx;
+
+      const p = (App.mode === 'race' && App.player) ? App.player : null;
+      const speedMps = p ? Math.abs(p.vFwd) : 0;
+      const speedKmh = speedMps * 3.6;
+      const maxKmh = p ? Math.max(180, p.maxSpeed * 3.6) : 240;
+      const speedNorm = Math.min(1.15, speedKmh / maxKmh);
+
+      // Compute smoothed acceleration to separate heavy throttle pull from calm steady cruise
+      const rawAccel = (speedMps - this.prevSpeed) / dt;
+      this.prevSpeed = speedMps;
+      this.accelSmooth += (Math.max(-18, Math.min(24, rawAccel)) - this.accelSmooth) * (1 - Math.exp(-5.5 * dt));
+
+      const prof = (typeof CAR_AUDIO_PROFILES !== 'undefined' && CAR_AUDIO_PROFILES[SAVE.selectedCar]) ||
+        { pitch: 1.0, harm: 1.5, cutoff: 1.0, wave: 'sawtooth' };
+      if (AudioEngine.engineOsc1.type !== prof.wave) {
+        AudioEngine.engineOsc1.type = prof.wave;
+      }
+
+      // Smooth gear-shift dip & subtle mechanical thump
+      if (!muted && gear !== AudioEngine.lastGear && gear > AudioEngine.lastGear) {
+        AudioEngine.playGearShift();
+        this.shiftDipTimer = 0.13;
+      }
+      AudioEngine.lastGear = gear;
+      if (this.shiftDipTimer > 0) this.shiftDipTimer = Math.max(0, this.shiftDipTimer - dt);
+
+      if (!muted && nitroActive && !AudioEngine.wasNitro) {
+        AudioEngine.playTone(195 * prof.pitch, 0.22, 'triangle', 0.11, 290 * prof.pitch);
+      }
+      AudioEngine.wasNitro = nitroActive;
+
+      // Natural GTA-style engine pitch & warm load-sensitive dynamics:
+      // - Deeper base frequency + distinct progressive gear pitch curve
+      // - Gentle organic pitch breathing so holding gas at top speed never drones statically
+      // - Ducks steady-state sustained gas hold (~32% quieter, warmer filter) while keeping pulls rich
+      const shiftDip = this.shiftDipTimer > 0 ? (this.shiftDipTimer / 0.13) * 0.10 : 0;
+      const effRpm = Math.max(0.12, rpmNorm - shiftDip);
+      const breath = Math.sin(now * 2.1) * 0.008 + Math.sin(now * 5.7) * 0.004;
+
+      const baseFreq = (42 + effRpm * 96 + (gear - 1) * 8.5 + speedNorm * 14 + (nitroActive ? 16 : 0)) * prof.pitch * (1 + breath);
+      AudioEngine.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.045);
+      AudioEngine.engineOsc2.frequency.setTargetAtTime(baseFreq * prof.harm * 1.003, now, 0.045);
+      AudioEngine.engineSub.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.05);
+
+      const loadPull = Math.min(1, Math.max(0, this.accelSmooth / 10));
+      const steadyCruiseDuck = (throttle > 0.45 && loadPull < 0.22 && !nitroActive)
+        ? (1 - loadPull / 0.22)
+        : 0;
+
+      // Filter opens warmly on acceleration, settles mellow when cruising/holding gas
+      const primaryCutoff =
+        (195 + effRpm * 520 + throttle * 160 + loadPull * 240 + (nitroActive ? 170 : 0) - steadyCruiseDuck * 170) *
+        prof.cutoff;
+      AudioEngine.engineFilter.frequency.setTargetAtTime(Math.max(150, primaryCutoff), now, 0.06);
+
+      if (this.warmLowpass) {
+        const postCut = 660 + loadPull * 420 + (nitroActive ? 280 : 0) - steadyCruiseDuck * 165;
+        this.warmLowpass.frequency.setTargetAtTime(Math.max(460, postCut), now, 0.08);
+      }
+      if (this.flutterLfo && this.flutterDetuneGain) {
+        this.flutterLfo.frequency.setTargetAtTime(14 + effRpm * 16, now, 0.08);
+        this.flutterDetuneGain.gain.setTargetAtTime(6 + throttle * 5 + (1 - loadPull) * 3, now, 0.08);
+      }
+
+      // Quieter, smoother engine gain (no harsh constant blare when holding W)
+      const rawEngLevel = (0.028 + throttle * 0.026 + loadPull * 0.022 + (nitroActive ? 0.012 : 0)) *
+        (1 - steadyCruiseDuck * 0.28) * (1 - shiftDip * 1.8);
+      AudioEngine.engineGain.gain.setTargetAtTime(master * engVol * Math.max(0, rawEngLevel), now, 0.065);
+
+      // Subtle mechanical intake / exhaust air breath
+      if (this.intakeFilter && this.intakeGain) {
+        this.intakeFilter.frequency.setTargetAtTime(190 + effRpm * 340 + loadPull * 180, now, 0.06);
+        const airLvl = (0.010 + throttle * 0.018 + loadPull * 0.016) * (0.65 + speedNorm * 0.35);
+        this.intakeGain.gain.setTargetAtTime(master * engVol * airLvl, now, 0.06);
+      }
+
+      // Tyre squeal & nitro hiss (kept cleanly balanced)
+      const sq = Math.min(1, Math.max(0, driftingIntensity));
+      AudioEngine.squealFilter.frequency.setTargetAtTime(1240 + sq * 420, now, 0.06);
+      AudioEngine.squealGain.gain.setTargetAtTime(master * sfxVol * sq * 0.11, now, 0.05);
+      AudioEngine.nitroGain.gain.setTargetAtTime(master * sfxVol * (nitroActive ? 0.13 : 0), now, 0.06);
+
+      // High-speed aero wind rush (>130 KM/H + nitro/slingshot surge)
+      if (this.windFilter && this.windGain) {
+        const windBase = Math.max(0, Math.min(1, (speedKmh - 130) / 195));
+        const slingshotBoost = (p && p.slingshotTimer > 0) ? 0.35 : 0;
+        const nitroBoost = nitroActive ? 0.30 : 0;
+        const windInt = Math.min(1.25, windBase * windBase * 0.9 + (windBase > 0.05 ? (slingshotBoost + nitroBoost) : 0));
+        this.windFilter.frequency.setTargetAtTime(380 + windInt * 820, now, 0.08);
+        this.windGain.gain.setTargetAtTime(master * sfxVol * windInt * 0.095, now, 0.08);
+      }
+
+      // Rhythmic kerb rumble layer
+      if (this.kerbOsc && this.kerbLfo && this.kerbGain) {
+        const kInt = (!muted && speedMps > 4) ? this.kerbContact : 0;
+        const thumpHz = Math.max(12, Math.min(44, speedMps * 0.72));
+        this.kerbLfo.frequency.setTargetAtTime(thumpHz, now, 0.04);
+        this.kerbOsc.frequency.setTargetAtTime(48 + Math.min(34, speedMps * 0.45), now, 0.04);
+        this.kerbGain.gain.setTargetAtTime(master * sfxVol * kInt * 0.16, now, 0.035);
+      }
+    }
+  };
+
+  // -------------------------------------------------------------------------
+  // 3. TASTEFUL MIDNIGHT LOUNGE LOBBY MUSIC (86 BPM, Fm9 -> DbMaj9 -> AbMaj9 -> Eb6/9)
+  // -------------------------------------------------------------------------
+  const LobbyMusic = {
+    wired: false,
+    masterGain: null,
+    busGain: null,
+    playing: false,
+    timerId: null,
+    nextStepTime: 0,
+    stepIdx: 0,
+    loopCount: 0,
+
+    // 86 BPM -> 16th note = 0.1744s; 32 steps per chord (2 bars), 128 steps per full progression
+    STEP_DUR: 60 / 86 / 4,
+    CHORDS: [
+      { bass: 87.31,  notes: [207.65, 261.63, 311.13, 392.00], top: [523.25, 466.16, 392.00] }, // Fm9
+      { bass: 69.30,  notes: [174.61, 207.65, 261.63, 311.13], top: [466.16, 392.00, 349.23] }, // DbMaj9
+      { bass: 103.83, notes: [196.00, 233.08, 261.63, 311.13], top: [523.25, 466.16, 415.30] }, // AbMaj9
+      { bass: 77.78,  notes: [196.00, 233.08, 261.63, 349.23], top: [466.16, 392.00, 349.23] }  // Eb6/9
+    ],
+
+    wire() {
+      if (this.wired || !AudioEngine.initialized || !AudioEngine.ctx) return;
+      const ctx = AudioEngine.ctx;
+
+      try {
+        this.masterGain = ctx.createGain();
+        this.masterGain.gain.value = 0.0001;
+        this.masterGain.connect(ctx.destination);
+
+        this.busGain = ctx.createGain();
+        this.busGain.gain.value = 1.0;
+
+        // Warm lowpass master tone so music sits effortlessly behind UI
+        const warmLp = ctx.createBiquadFilter();
+        warmLp.type = 'lowpass';
+        warmLp.frequency.value = 1550;
+        warmLp.Q.value = 0.5;
+        this.busGain.connect(warmLp);
+        warmLp.connect(this.masterGain);
+
+        // Subtle tape-style echo send (gives Rhodes chords rich studio depth)
+        const delay = ctx.createDelay(1.0);
+        delay.delayTime.value = this.STEP_DUR * 3; // dotted 8th groove echo
+        const delayLp = ctx.createBiquadFilter();
+        delayLp.type = 'lowpass';
+        delayLp.frequency.value = 920;
+        const feedback = ctx.createGain();
+        feedback.gain.value = 0.30;
+        const wet = ctx.createGain();
+        wet.gain.value = 0.24;
+
+        this.busGain.connect(delay);
+        delay.connect(delayLp);
+        delayLp.connect(feedback);
+        feedback.connect(delay);
+        delayLp.connect(wet);
+        wet.connect(this.masterGain);
+
+        this.wired = true;
+      } catch (err) {
+        console.warn('[ApexAudio39] Lobby music wiring skipped:', err);
+      }
+    },
+
+    shouldPlay() {
+      ensureAudioSettings();
+      return (
+        App.mode === 'garage' &&
+        !document.hidden &&
+        !SAVE.settings.mute &&
+        SAVE.settings.volMaster > 0.01 &&
+        SAVE.settings.volMusic > 0.01
+      );
+    },
+
+    targetGain() {
+      ensureAudioSettings();
+      return Math.max(0.0001, SAVE.settings.volMaster * SAVE.settings.volMusic * 0.25);
+    },
+
+    playElectricPianoNote(freq, time, dur, peak, isPluck = false) {
+      const ctx = AudioEngine.ctx;
+      const oscA = ctx.createOscillator();
+      const oscB = ctx.createOscillator();
+      oscA.type = 'sine';
+      oscB.type = 'triangle';
+      oscA.frequency.setValueAtTime(freq, time);
+      oscB.frequency.setValueAtTime(freq * (isPluck ? 2 : 1.0025), time);
+
+      const gA = ctx.createGain();
+      const gB = ctx.createGain();
+      gA.gain.value = 1.0;
+      gB.gain.value = isPluck ? 0.14 : 0.20;
+
+      const env = ctx.createGain();
+      const atk = isPluck ? 0.018 : 0.11;
+      env.gain.setValueAtTime(0.0001, time);
+      env.gain.linearRampToValueAtTime(peak, time + atk);
+      env.gain.exponentialRampToValueAtTime(Math.max(0.0001, peak * (isPluck ? 0.16 : 0.45)), time + dur * 0.55);
+      env.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+
+      oscA.connect(gA);
+      oscB.connect(gB);
+      gA.connect(env);
+      gB.connect(env);
+      env.connect(this.busGain);
+
+      oscA.onended = () => {
+        try { oscA.disconnect(); oscB.disconnect(); gA.disconnect(); gB.disconnect(); env.disconnect(); } catch (_) {}
+      };
+      oscA.start(time);
+      oscB.start(time);
+      oscA.stop(time + dur + 0.04);
+      oscB.stop(time + dur + 0.04);
+    },
+
+    playWarmBass(freq, time, dur) {
+      const ctx = AudioEngine.ctx;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, time);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(240, time);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, time);
+      env.gain.linearRampToValueAtTime(0.24, time + 0.045);
+      env.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+
+      osc.connect(lp);
+      lp.connect(env);
+      env.connect(this.masterGain);
+
+      osc.onended = () => { try { osc.disconnect(); lp.disconnect(); env.disconnect(); } catch (_) {} };
+      osc.start(time);
+      osc.stop(time + dur + 0.04);
+    },
+
+    playSoftKick(time) {
+      const ctx = AudioEngine.ctx;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(86, time);
+      osc.frequency.exponentialRampToValueAtTime(38, time + 0.11);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.16, time);
+      env.gain.exponentialRampToValueAtTime(0.0001, time + 0.14);
+
+      osc.connect(env);
+      env.connect(this.masterGain);
+      osc.onended = () => { try { osc.disconnect(); env.disconnect(); } catch (_) {} };
+      osc.start(time);
+      osc.stop(time + 0.16);
+    },
+
+    playSoftShaker(time, accent) {
+      if (!AudioEngine.noiseBuf) return;
+      const ctx = AudioEngine.ctx;
+      const src = ctx.createBufferSource();
+      src.buffer = AudioEngine.noiseBuf;
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(7200, time);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(accent ? 0.022 : 0.011, time);
+      env.gain.exponentialRampToValueAtTime(0.0001, time + 0.032);
+
+      src.connect(hp);
+      hp.connect(env);
+      env.connect(this.masterGain);
+      src.onended = () => { try { src.disconnect(); hp.disconnect(); env.disconnect(); } catch (_) {} };
+      src.start(time, Math.random() * 1.4, 0.04);
+    },
+
+    scheduleStep(step, time) {
+      const chordIdx = Math.floor(step / 32) % this.CHORDS.length;
+      const inChord = step % 32;
+      const inBar = step % 16;
+      const ch = this.CHORDS[chordIdx];
+
+      // 1. Lush staggered Rhodes chord at the start of each 2-bar chord
+      if (inChord === 0) {
+        for (let i = 0; i < ch.notes.length; i++) {
+          this.playElectricPianoNote(ch.notes[i], time + i * 0.028, this.STEP_DUR * 28, 0.082, false);
+        }
+      }
+      // Subtle gentle chord re-touch on bar 2 beat 3.5 for breathing groove
+      if (inChord === 26) {
+        this.playElectricPianoNote(ch.notes[1], time, this.STEP_DUR * 7, 0.042, false);
+        this.playElectricPianoNote(ch.notes[3], time + 0.02, this.STEP_DUR * 7, 0.045, false);
+      }
+
+      // 2. Understated warm bass groove
+      if (inBar === 0) {
+        this.playWarmBass(ch.bass, time, this.STEP_DUR * 9.5);
+      } else if (inBar === 10) {
+        this.playWarmBass(ch.bass, time, this.STEP_DUR * 5.2);
+      }
+
+      // 3. Minimal muted kick & brushed shaker
+      if (inBar === 0 || inBar === 10) {
+        this.playSoftKick(time);
+      }
+      if (inBar === 4 || inBar === 12) {
+        this.playSoftShaker(time, true);
+      } else if (inBar === 2 || inBar === 6 || inBar === 14) {
+        this.playSoftShaker(time, false);
+      }
+
+      // 4. Sparse, understated top electric piano sparkle (plenty of space)
+      if (inChord === 8) {
+        this.playElectricPianoNote(ch.top[0], time, this.STEP_DUR * 7, 0.048, true);
+      } else if (inChord === 14 && (this.loopCount % 2 === 0)) {
+        this.playElectricPianoNote(ch.top[1], time, this.STEP_DUR * 6, 0.040, true);
+      } else if (inChord === 22) {
+        this.playElectricPianoNote(ch.top[2], time, this.STEP_DUR * 8, 0.044, true);
+      }
+    },
+
+    tick() {
+      if (!this.playing || !AudioEngine.ctx || AudioEngine.ctx.state !== 'running') return;
+      const ctx = AudioEngine.ctx;
+      const lookahead = 0.24;
+      while (this.nextStepTime < ctx.currentTime + lookahead) {
+        this.scheduleStep(this.stepIdx, this.nextStepTime);
+        this.nextStepTime += this.STEP_DUR;
+        this.stepIdx = (this.stepIdx + 1) % 128;
+        if (this.stepIdx === 0) this.loopCount++;
+      }
+    },
+
+    syncState() {
+      if (!AudioEngine.initialized || !AudioEngine.ctx) return;
+      this.wire();
+      if (!this.wired || !this.masterGain) return;
+
+      const ctx = AudioEngine.ctx;
+      const now = ctx.currentTime;
+
+      if (this.shouldPlay()) {
+        this.masterGain.gain.setTargetAtTime(this.targetGain(), now, 0.35);
+        if (!this.playing) {
+          this.playing = true;
+          this.nextStepTime = now + 0.08;
+          this.timerId = setInterval(() => this.tick(), 100);
+        }
+      } else {
+        this.masterGain.gain.setTargetAtTime(0.0001, now, 0.22);
+        if (this.playing) {
+          this.playing = false;
+          if (this.timerId !== null) {
+            clearInterval(this.timerId);
+            this.timerId = null;
+          }
+        }
+      }
+    }
+  };
+
+  // -------------------------------------------------------------------------
+  // 4. GLOWING HOT BRAKE ROTORS, KERB CONTACT, PASS-BY WHOOSH & REDLINE FLASH
+  // -------------------------------------------------------------------------
+  const _hotColCold = new THREE.Color(0x991100);
+  const _hotColPeak = new THREE.Color(0xff7718);
+  const _hotColScratch = new THREE.Color();
+  const hudGearEl = document.getElementById('hud-gear');
+  const hudRpmEl = document.getElementById('hud-rpm-fill');
+
+  function captureRotorMaterial(carRoot) {
+    if (!carRoot || !carRoot.userData) return null;
+    if (carRoot.userData.__a39RotorMat) return carRoot.userData.__a39RotorMat;
+
+    const rotorTex = (typeof SharedAssets !== 'undefined' && SharedAssets.tex && SharedAssets.tex.rotor) || null;
+    if (!rotorTex) return null;
+
+    let found = null;
+    const wheels = carRoot.userData.wheelMeshes;
+    if (Array.isArray(wheels)) {
+      for (let i = 0; i < wheels.length && !found; i++) {
+        wheels[i]?.traverse(obj => {
+          if (!found && obj.isMesh && obj.material && obj.material.isMeshStandardMaterial && obj.material.map === rotorTex) {
+            found = obj.material;
+          }
+        });
+      }
+    }
+    if (found) carRoot.userData.__a39RotorMat = found;
+    return found;
+  }
+
+  function resetAllBrakeRotors() {
+    if (!Array.isArray(App.racers)) return;
+    for (let i = 0; i < App.racers.length; i++) {
+      const r = App.racers[i];
+      if (!r) continue;
+      r._a39BrakeHeat = 0;
+      const mat = captureRotorMaterial(r.mesh);
+      if (mat) {
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+      }
+    }
+  }
+
+  function setRedlineFlash(on) {
+    if (hudGearEl) hudGearEl.classList.toggle('a39-redline', !!on);
+    if (hudRpmEl) hudRpmEl.classList.toggle('a39-redline', !!on);
+  }
+
+  function updateRaceSensoryFX(dt) {
+    if (App.mode !== 'race' || App.paused || App.raceFinished || !App.player || !App.track) {
+      ExtAudio.kerbContact = 0;
+      setRedlineFlash(false);
+      return;
+    }
+
+    const safeDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+    const p = App.player;
+    const racers = App.racers || [];
+
+    // A. Kerb contact detection for player
+    const frames = App.track.frames;
+    if (frames && frames.length > 2) {
+      const n = frames.length - 1;
+      const idx = ((Math.floor(p.splineT * n) % n) + n) % n;
+      const f = frames[idx];
+      const lat = Math.abs((p.pos.x - f.pos.x) * f.right.x + (p.pos.z - f.pos.z) * f.right.z);
+      const halfW = App.track.halfW || 7;
+      const onKerb = lat > (halfW - 0.85) && lat < (halfW + 1.45) && Math.abs(p.vFwd) > 5;
+      const targetKerb = onKerb ? Math.min(1, Math.abs(p.vFwd) / 36) : 0;
+      ExtAudio.kerbContact += (targetKerb - ExtAudio.kerbContact) * (1 - Math.exp(-18 * safeDt));
+    }
+
+    // B. Rival pass-by doppler whoosh
+    if (ExtAudio.whooshCd > 0) ExtAudio.whooshCd = Math.max(0, ExtAudio.whooshCd - safeDt);
+    if (App.countdown <= 0 && racers.length > 1) {
+      const fwdX = -Math.sin(p.yaw);
+      const fwdZ = -Math.cos(p.yaw);
+      const rightX = Math.cos(p.yaw);
+      const rightZ = -Math.sin(p.yaw);
+
+      for (let i = 1; i < racers.length; i++) {
+        const ai = racers[i];
+        if (!ai) continue;
+        const dx = ai.pos.x - p.pos.x;
+        const dz = ai.pos.z - p.pos.z;
+        const ahead = dx * fwdX + dz * fwdZ;
+        const lat = dx * rightX + dz * rightZ;
+        const prevAhead = ExtAudio.rivalPrevAhead.get(ai);
+        ExtAudio.rivalPrevAhead.set(ai, ahead);
+
+        if (prevAhead !== undefined && ExtAudio.whooshCd <= 0) {
+          const crossed = (prevAhead > 0 && ahead <= 0) || (prevAhead < 0 && ahead >= 0);
+          const relSpd = Math.abs(p.vFwd - ai.vFwd);
+          if (crossed && Math.abs(lat) < 6.2 && Math.abs(prevAhead - ahead) < 15 && relSpd > 7.5) {
+            const closeness = 1 - Math.min(1, Math.abs(lat) / 6.2);
+            const intensity = Math.min(1, 0.35 + (relSpd / 28) * 0.45 + closeness * 0.35);
+            const pan = Math.max(-0.85, Math.min(0.85, lat / 4.2));
+            ExtAudio.playPassByWhoosh(intensity, pan);
+            ExtAudio.whooshCd = 0.45;
+          }
+        }
+      }
+    }
+
+    // C. Thermal glowing brake rotors for all vehicles (player + AI)
+    for (let i = 0; i < racers.length; i++) {
+      const r = racers[i];
+      if (!r || !r.mesh) continue;
+      const rotorMat = captureRotorMaterial(r.mesh);
+      if (!rotorMat) continue;
+
+      const braking = !!(r.mesh.userData && r.mesh.userData.brakeMat && r.mesh.userData.brakeMat.emissiveIntensity > 1.5);
+      const spdFrac = Math.min(1.15, Math.abs(r.vFwd) / Math.max(20, r.maxSpeed));
+      let heat = r._a39BrakeHeat || 0;
+
+      if (braking && Math.abs(r.vFwd) > 7) {
+        heat = Math.min(1, heat + (0.65 + spdFrac * 1.45) * safeDt);
+      } else {
+        heat = Math.max(0, heat - (0.20 + spdFrac * 0.34) * safeDt);
+      }
+      r._a39BrakeHeat = heat;
+
+      if (heat > 0.06) {
+        const t = Math.min(1, (heat - 0.06) / 0.94);
+        _hotColScratch.copy(_hotColCold).lerp(_hotColPeak, t);
+        rotorMat.emissive.copy(_hotColScratch);
+        rotorMat.emissiveIntensity = Math.pow(t, 1.35) * 2.85;
+      } else if (rotorMat.emissiveIntensity > 0) {
+        rotorMat.emissive.setHex(0x000000);
+        rotorMat.emissiveIntensity = 0;
+      }
+    }
+
+    // D. Redline shift flash on HUD gear badge right before upshift
+    const gear = p.getGear();
+    const rpmNorm = p.getRpmNorm();
+    const atRedline = App.countdown <= 0 && gear >= 1 && gear <= 5 && p.vFwd > 10 && rpmNorm >= 0.87;
+    setRedlineFlash(atRedline);
+  }
+
+  // -------------------------------------------------------------------------
+  // 5. HOOKS INTO AudioEngine & App LIFECYCLE
+  // -------------------------------------------------------------------------
+  if (typeof AudioEngine.init === 'function' && !AudioEngine.init.__apexAudio39Wrapped) {
+    const origInit = AudioEngine.init;
+    const wrappedInit = function () {
+      const res = origInit.apply(this, arguments);
+      ExtAudio.wire();
+      LobbyMusic.syncState();
+      return res;
+    };
+    wrappedInit.__apexAudio39Wrapped = true;
+    AudioEngine.init = wrappedInit;
+  }
+
+  if (typeof AudioEngine.resumeIfNeeded === 'function' && !AudioEngine.resumeIfNeeded.__apexAudio39Wrapped) {
+    const origResume = AudioEngine.resumeIfNeeded;
+    const wrappedResume = function () {
+      const res = origResume.apply(this, arguments);
+      if (AudioEngine.ctx && AudioEngine.ctx.state === 'suspended') {
+        AudioEngine.ctx.resume().then(() => LobbyMusic.syncState()).catch(() => {});
+      } else {
+        LobbyMusic.syncState();
+      }
+      return res;
+    };
+    wrappedResume.__apexAudio39Wrapped = true;
+    AudioEngine.resumeIfNeeded = wrappedResume;
+  }
+
+  if (typeof AudioEngine.updateDriving === 'function' && !AudioEngine.updateDriving.__apexAudio39Wrapped) {
+    const wrappedUpdateDriving = function (rpmNorm, throttle, driftingIntensity, nitroActive, active, gear = 1) {
+      ExtAudio.updateDrivingLayers(rpmNorm, throttle, driftingIntensity, nitroActive, active, gear);
+    };
+    wrappedUpdateDriving.__apexAudio39Wrapped = true;
+    AudioEngine.updateDriving = wrappedUpdateDriving;
+  }
+
+  // Sync lobby music on volume/mute changes in Settings
+  ['set-vol-master', 'set-mute'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.addEventListener('input', () => LobbyMusic.syncState());
+      el.addEventListener('change', () => LobbyMusic.syncState());
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    LobbyMusic.syncState();
+  });
+
+  if (typeof App.startRace === 'function' && !App.startRace.__apexAudio39Wrapped) {
+    const origStartRace = App.startRace;
+    const wrappedStartRace = function () {
+      ExtAudio.kerbContact = 0;
+      ExtAudio.whooshCd = 0.6;
+      ExtAudio.prevSpeed = 0;
+      ExtAudio.accelSmooth = 0;
+      ExtAudio.rivalPrevAhead = new WeakMap();
+      setRedlineFlash(false);
+
+      const res = origStartRace.apply(this, arguments);
+      const after = () => {
+        resetAllBrakeRotors();
+        LobbyMusic.syncState();
+      };
+      if (res && typeof res.then === 'function') return res.then(v => { after(); return v; });
+      after();
+      return res;
+    };
+    wrappedStartRace.__apexAudio39Wrapped = true;
+    App.startRace = wrappedStartRace;
+  }
+
+  if (typeof App.buildGarageScene === 'function' && !App.buildGarageScene.__apexAudio39Wrapped) {
+    const origBuildGarage = App.buildGarageScene;
+    const wrappedBuildGarage = function () {
+      ExtAudio.kerbContact = 0;
+      setRedlineFlash(false);
+      const res = origBuildGarage.apply(this, arguments);
+      LobbyMusic.syncState();
+      return res;
+    };
+    wrappedBuildGarage.__apexAudio39Wrapped = true;
+    App.buildGarageScene = wrappedBuildGarage;
+  }
+
+  if (typeof App.togglePause === 'function' && !App.togglePause.__apexAudio39Wrapped) {
+    const origTogglePause = App.togglePause;
+    const wrappedTogglePause = function () {
+      const res = origTogglePause.apply(this, arguments);
+      if (this.paused) {
+        ExtAudio.kerbContact = 0;
+        setRedlineFlash(false);
+      }
+      return res;
+    };
+    wrappedTogglePause.__apexAudio39Wrapped = true;
+    App.togglePause = wrappedTogglePause;
+  }
+
+  if (typeof App.finishRace === 'function' && !App.finishRace.__apexAudio39Wrapped) {
+    const origFinishRace = App.finishRace;
+    const wrappedFinishRace = function () {
+      ExtAudio.kerbContact = 0;
+      setRedlineFlash(false);
+      return origFinishRace.apply(this, arguments);
+    };
+    wrappedFinishRace.__apexAudio39Wrapped = true;
+    App.finishRace = wrappedFinishRace;
+  }
+
+  if (typeof App.updateCameraAndHUD === 'function' && !App.updateCameraAndHUD.__apexAudio39Wrapped) {
+    const origUpdateCam = App.updateCameraAndHUD;
+    const wrappedUpdateCam = function (alpha, frameDt) {
+      const res = origUpdateCam.apply(this, arguments);
+      if (this.mode === 'race' && !this.paused && !this.raceFinished) {
+        updateRaceSensoryFX(frameDt);
+      }
+      return res;
+    };
+    wrappedUpdateCam.__apexAudio39Wrapped = true;
+    App.updateCameraAndHUD = wrappedUpdateCam;
+  }
+
+  if (typeof App.syncSettingsUI === 'function' && !App.syncSettingsUI.__apexAudio39Wrapped) {
+    const origSync = App.syncSettingsUI;
+    const wrappedSync = function () {
+      const res = origSync.apply(this, arguments);
+      injectMusicVolumeSlider();
+      LobbyMusic.syncState();
+      return res;
+    };
+    wrappedSync.__apexAudio39Wrapped = true;
+    App.syncSettingsUI = wrappedSync;
+  }
+
+  // Startup init
+  ensureAudioSettings();
+  injectMusicVolumeSlider();
+
+  console.info('[ApexAudio39] Warm engine audio, layered driving SFX, lobby music & glowing brake rotors installed.');
 })();
     
     if (document.readyState === 'loading') {
