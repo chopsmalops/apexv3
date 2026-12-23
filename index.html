@@ -24950,6 +24950,345 @@
 
   console.info('[ApexPart35] 50K Aerial Car Sign & Secret 150K Vektor-00 Prototype installed.');
 })();
+    /* =========================================================================
+36. TRACKSIDE INSTANCED-MESH BATCHING & STATIC MATRIX FREEZING
+    Collapses repeated static track props (posts, trees, streetlamps,
+    buildings, tyre barriers, signs, cliffs, piers, etc.) into GPU
+    InstancedMesh batches and disables matrixAutoUpdate on static scenery.
+    LEPM-safe (preserves visibility, anisotropy & zero-leak disposal).
+   ========================================================================= */
+(() => {
+  'use strict';
+
+  if (typeof window === 'undefined' || typeof THREE === 'undefined') return;
+  if (typeof TrackBuilder === 'undefined' || typeof App === 'undefined') {
+    console.warn('[ApexBatch36] Paste inside the main <script> before the final boot() block.');
+    return;
+  }
+  if (window.__apexInstancedBatch36Installed) return;
+  window.__apexInstancedBatch36Installed = true;
+
+  const TAU = Math.PI * 2;
+  const _instMat = new THREE.Matrix4();
+  const _dimScaleMat = new THREE.Matrix4();
+  let activeInstancedMeshes = [];
+
+  function disposeTrackedInstances() {
+    for (let i = 0; i < activeInstancedMeshes.length; i++) {
+      const im = activeInstancedMeshes[i];
+      if (im && typeof im.dispose === 'function') {
+        im.dispose();
+      }
+    }
+    activeInstancedMeshes = [];
+  }
+
+  function getMaterialKey(mat) {
+    if (Array.isArray(mat)) {
+      let out = 'A:';
+      for (let i = 0; i < mat.length; i++) {
+        out += (mat[i] ? mat[i].uuid : 'null') + ',';
+      }
+      return out;
+    }
+    return 'S:' + (mat ? mat.uuid : 'null');
+  }
+
+  // Returns a plain THREE.BufferGeometry (type === 'BufferGeometry') so:
+  // 1) Section 25 LEPM never mis-culls an entire instanced batch by local origin
+  // 2) Section 0 disposeObject3D cleanly frees the batch geometry on scene clear
+  function cloneToPlainBufferGeo(srcGeo) {
+    const bg = new THREE.BufferGeometry();
+    const attrs = srcGeo.attributes;
+    const keys = Object.keys(attrs);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      bg.setAttribute(k, attrs[k].clone());
+    }
+    if (srcGeo.index) {
+      bg.setIndex(srcGeo.index.clone());
+    }
+    if (Array.isArray(srcGeo.groups) && srcGeo.groups.length) {
+      for (let i = 0; i < srcGeo.groups.length; i++) {
+        const g = srcGeo.groups[i];
+        bg.addGroup(g.start, g.count, g.materialIndex);
+      }
+    }
+    bg.computeBoundingBox();
+    bg.computeBoundingSphere();
+    return bg;
+  }
+
+  // Unit-normalizes common primitives (e.g. varied Nightfall buildings, cliffs,
+  // mountains, skyline towers) so differing dimensions batch into 1 draw call.
+  function classifyGeometry(geo) {
+    const p = geo.parameters;
+
+    if (
+      geo.type === 'BoxGeometry' &&
+      p &&
+      (p.widthSegments || 1) === 1 &&
+      (p.heightSegments || 1) === 1 &&
+      (p.depthSegments || 1) === 1
+    ) {
+      return {
+        key: 'UNIT_BOX',
+        scale: [p.width || 1, p.height || 1, p.depth || 1],
+        makeUnit: () => new THREE.BoxGeometry(1, 1, 1)
+      };
+    }
+
+    if (
+      geo.type === 'ConeGeometry' &&
+      p &&
+      (p.heightSegments || 1) === 1 &&
+      !p.openEnded &&
+      (p.thetaStart || 0) === 0 &&
+      Math.abs((p.thetaLength !== undefined ? p.thetaLength : TAU) - TAU) < 1e-4
+    ) {
+      const rSeg = p.radialSegments || 8;
+      return {
+        key: 'UNIT_CONE:' + rSeg,
+        scale: [p.radius || 1, p.height || 1, p.radius || 1],
+        makeUnit: () => new THREE.ConeGeometry(1, 1, rSeg)
+      };
+    }
+
+    if (
+      geo.type === 'CylinderGeometry' &&
+      p &&
+      (p.heightSegments || 1) === 1 &&
+      !p.openEnded &&
+      (p.thetaStart || 0) === 0 &&
+      Math.abs((p.thetaLength !== undefined ? p.thetaLength : TAU) - TAU) < 1e-4 &&
+      Math.abs((p.radiusTop ?? 1) - (p.radiusBottom ?? 1)) < 1e-4
+    ) {
+      const rSeg = p.radialSegments || 8;
+      const rad = p.radiusTop ?? 1;
+      return {
+        key: 'UNIT_CYL:' + rSeg,
+        scale: [rad, p.height || 1, rad],
+        makeUnit: () => new THREE.CylinderGeometry(1, 1, 1, rSeg)
+      };
+    }
+
+    return {
+      key: 'GEO:' + geo.uuid,
+      scale: null,
+      makeUnit: null
+    };
+  }
+
+  function addSubtreeToSet(root, targetSet) {
+    if (!root) return;
+    root.traverse(obj => targetSet.add(obj));
+  }
+
+  function addAncestorsToSet(obj, stopAt, targetSet) {
+    let cur = obj;
+    while (cur) {
+      targetSet.add(cur);
+      if (cur === stopAt) break;
+      cur = cur.parent;
+    }
+  }
+
+  function batchTrackScenery(track) {
+    if (!track || !track.group) return;
+
+    const group = track.group;
+    const skipBatchSet = new Set();
+    const keepDynamicSet = new Set();
+
+    // 1. Protect structural & animated subtrees from batching / matrix freezing
+    [track.roadMesh, track.kerbMesh, track.railMesh, track.groundMesh, track.gantry].forEach(obj => {
+      addSubtreeToSet(obj, skipBatchSet);
+    });
+
+    const anim = track.anim || {};
+    const markAnimated = (obj) => {
+      if (!obj) return;
+      addSubtreeToSet(obj, skipBatchSet);
+      addSubtreeToSet(obj, keepDynamicSet);
+      addAncestorsToSet(obj.parent, group, keepDynamicSet);
+    };
+
+    markAnimated(anim.lighthouseBeam);
+    if (Array.isArray(anim.boats)) {
+      for (let i = 0; i < anim.boats.length; i++) markAnimated(anim.boats[i]?.mesh);
+    }
+    if (Array.isArray(anim.beacons)) {
+      for (let i = 0; i < anim.beacons.length; i++) markAnimated(anim.beacons[i]?.mesh);
+    }
+    markAnimated(anim.snow?.points);
+    markAnimated(anim.dust?.points);
+    markAnimated(anim.ash?.points);
+    markAnimated(anim.embers?.points);
+
+    // Ensure all world matrices are current before baking into InstancedMesh
+    group.updateMatrixWorld(true);
+
+    // 2. Gather repeated static prop meshes into geometry+material buckets
+    const buckets = new Map();
+
+    const walkCollect = (obj, parentVisible) => {
+      if (!obj) return;
+      const isVis = parentVisible && obj.visible;
+      if (!isVis || skipBatchSet.has(obj)) return;
+
+      if (
+        obj.isMesh &&
+        !obj.isInstancedMesh &&
+        obj.geometry &&
+        obj.material &&
+        obj.geometry.type !== 'BufferGeometry' &&
+        !(obj.geometry.type === 'SphereGeometry' && obj.material.side === THREE.BackSide)
+      ) {
+        const info = classifyGeometry(obj.geometry);
+        const matKey = getMaterialKey(obj.material);
+        const key = `${info.key}|${matKey}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}`;
+
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = {
+            info,
+            material: obj.material,
+            castShadow: obj.castShadow,
+            receiveShadow: obj.receiveShadow,
+            items: []
+          };
+          buckets.set(key, bucket);
+        }
+        bucket.items.push({ mesh: obj, scale: info.scale });
+        return;
+      }
+
+      const children = obj.children;
+      for (let i = 0; i < children.length; i++) {
+        walkCollect(children[i], isVis);
+      }
+    };
+
+    walkCollect(group, true);
+
+    // 3. Build InstancedMesh for every bucket with 2+ instances
+    const candidateDisposedGeos = new Set();
+    let mergedMeshCount = 0;
+    let batchCount = 0;
+
+    buckets.forEach(bucket => {
+      const items = bucket.items;
+      if (items.length < 2) return;
+
+      let tempUnitGeo = null;
+      const srcGeo = bucket.info.makeUnit ? (tempUnitGeo = bucket.info.makeUnit()) : items[0].mesh.geometry;
+      const batchGeo = cloneToPlainBufferGeo(srcGeo);
+      if (tempUnitGeo) tempUnitGeo.dispose();
+
+      const instMesh = new THREE.InstancedMesh(batchGeo, bucket.material, items.length);
+      instMesh.name = 'InstancedPropBatch';
+      instMesh.castShadow = bucket.castShadow;
+      instMesh.receiveShadow = bucket.receiveShadow;
+      instMesh.frustumCulled = false; // Instances span the whole circuit
+
+      for (let i = 0; i < items.length; i++) {
+        const { mesh, scale } = items[i];
+        if (scale) {
+          _dimScaleMat.makeScale(scale[0], scale[1], scale[2]);
+          _instMat.copy(mesh.matrixWorld).multiply(_dimScaleMat);
+        } else {
+          _instMat.copy(mesh.matrixWorld);
+        }
+        instMesh.setMatrixAt(i, _instMat);
+
+        if (mesh.geometry && !mesh.geometry.userData?.shared) {
+          candidateDisposedGeos.add(mesh.geometry);
+        }
+        if (mesh.parent) {
+          mesh.parent.remove(mesh);
+        }
+      }
+
+      instMesh.instanceMatrix.needsUpdate = true;
+      instMesh.updateMatrix();
+      instMesh.matrixAutoUpdate = false;
+
+      group.add(instMesh);
+      activeInstancedMeshes.push(instMesh);
+      mergedMeshCount += items.length;
+      batchCount++;
+    });
+
+    // 4. Prune empty static wrapper groups (e.g. signGrp, bGrp, cGrp) bottom-up
+    const pruneEmptyGroups = (node) => {
+      for (let i = node.children.length - 1; i >= 0; i--) {
+        const ch = node.children[i];
+        pruneEmptyGroups(ch);
+        if (
+          ch.type === 'Group' &&
+          ch.children.length === 0 &&
+          !skipBatchSet.has(ch) &&
+          !keepDynamicSet.has(ch)
+        ) {
+          node.remove(ch);
+        }
+      }
+    };
+    pruneEmptyGroups(group);
+
+    // 5. Dispose replaced non-shared geometries no longer referenced anywhere in track.group
+    if (candidateDisposedGeos.size > 0) {
+      const stillInUse = new Set();
+      group.traverse(obj => {
+        if (obj.isMesh && obj.geometry) stillInUse.add(obj.geometry);
+      });
+      candidateDisposedGeos.forEach(geo => {
+        if (!stillInUse.has(geo) && typeof geo.dispose === 'function') {
+          geo.dispose();
+        }
+      });
+    }
+
+    // 6. Freeze transforms on all remaining static track objects (skips per-frame matrix math)
+    group.updateMatrixWorld(true);
+    group.traverse(obj => {
+      if (keepDynamicSet.has(obj)) return;
+      obj.updateMatrix();
+      obj.matrixAutoUpdate = false;
+    });
+
+    if (batchCount > 0) {
+      console.info(
+        `[ApexBatch36] ${track.cfg?.name || 'Track'}: batched ${mergedMeshCount} static props into ${batchCount} InstancedMesh draw calls.`
+      );
+    }
+  }
+
+  // Wrap TrackBuilder.build (runs after Sections 6, 18, 21 & 24)
+  if (typeof TrackBuilder.build === 'function' && !TrackBuilder.build.__apexBatch36Wrapped) {
+    const origBuild = TrackBuilder.build;
+    const wrappedBuild = function () {
+      const track = origBuild.apply(this, arguments);
+      if (track) batchTrackScenery(track);
+      return track;
+    };
+    wrappedBuild.__apexBatch36Wrapped = true;
+    TrackBuilder.build = wrappedBuild;
+  }
+
+  // Release InstancedMesh GPU instanceMatrix buffers cleanly on every scene teardown
+  if (typeof App.clearScene === 'function' && !App.clearScene.__apexBatch36Wrapped) {
+    const origClear = App.clearScene;
+    const wrappedClear = function () {
+      disposeTrackedInstances();
+      return origClear.apply(this, arguments);
+    };
+    wrappedClear.__apexBatch36Wrapped = true;
+    App.clearScene = wrappedClear;
+  }
+
+  console.info('[ApexBatch36] Trackside InstancedMesh batching & static matrix freezing installed.');
+})();
     
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', boot);
